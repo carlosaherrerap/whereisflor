@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  /* Regla 60-30-10 Mate Plana (provisional hasta logo final) */
+  --df-base: #FAF8F4;
+  --df-surface: #F1EDE4;
+  --df-surface-alt: #E7E1D3;
+  --df-surface-paper: #FFFFFF;
+  --df-accent: #FF714E;
+  --df-accent-tint: #FFEAE3;
+  --df-sage: #4B7A62;
+  --df-sage-tint: #E5EFEA;
+  --df-ochre: #B88439;
+  --df-ochre-tint: #F7EEDB;
+  --df-danger: #B3483B;
+  --df-danger-tint: #F7E3DF;
+  --df-ink: #362D29;
+  --df-ink-muted: #6B625B;
+  --df-line: #D8D0C1;
+}
+
+*,
+*::before,
+*::after {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html,
+body {
+  background-color: var(--df-base);
+  color: var(--df-ink);
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: 'Nunito', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Transiciones estrictamente lineales en campos e interacciones */
+.df-linear {
+  transition-timing-function: linear !important;
+}
+
+@media print {
+  body {
+    background-color: #FFFFFF !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  #ticket-print-area {
+    width: 100%;
+    max-width: 80mm;
+    margin: 0 auto;
+    padding: 4mm;
+    background-color: #FFFFFF !important;
+    color: #362D29 !important;
+  }
+}

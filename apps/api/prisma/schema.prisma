@@ -1,0 +1,323 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model StoreConfig {
+  id                         Int      @id @default(1)
+  nombreComercial            String   @default("Donde Flor") @map("nombre_comercial") @db.VarChar(120)
+  monedaCodigo               String   @default("PEN") @map("moneda_codigo") @db.VarChar(10)
+  monedaSimbolo              String   @default("S/") @map("moneda_simbolo") @db.VarChar(10)
+  logoUrl                    String?  @map("logo_url") @db.VarChar(255)
+  ruc                        String?  @db.VarChar(20)
+  razonSocial                String?  @map("razon_social") @db.VarChar(180)
+  direccion                  String?  @db.VarChar(255)
+  telefono                   String?  @db.VarChar(40)
+  regimenTributario          String?  @map("regimen_tributario") @db.VarChar(40)
+  igvPorcentajeDefault       Decimal  @default(18.00) @map("igv_porcentaje_default") @db.Decimal(5, 2)
+  permitirVentaConAlertaStock Boolean @default(true) @map("permitir_venta_con_alerta_stock")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  @@map("configuracion_tienda")
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  nombre      String   @unique @db.VarChar(50)
+  descripcion String?  @db.VarChar(200)
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id                  Int                 @id @default(autoincrement())
+  username            String              @unique @db.VarChar(50)
+  nombreCompleto      String              @map("nombre_completo") @db.VarChar(120)
+  passwordHash        String              @map("password_hash") @db.VarChar(255)
+  roleId              Int                 @map("role_id")
+  role                Role                @relation(fields: [roleId], references: [id])
+  activo              Boolean             @default(true)
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  sales               Sale[]
+  inventoryMovements  InventoryMovement[]
+  resolvedAlerts      InventoryAlert[]    @relation("AlertResolver")
+  registeredPurchases Purchase[]          @relation("PurchaseRegistrar")
+  approvedPurchases   Purchase[]          @relation("PurchaseApprover")
+  recordedLosses      StockLoss[]         @relation("LossRegistrar")
+
+  @@map("usuarios")
+}
+
+model UnitOfMeasure {
+  id             Int       @id @default(autoincrement())
+  codigo         String    @unique @db.VarChar(20)
+  nombre         String    @db.VarChar(60)
+  simbolo        String    @db.VarChar(15)
+  permiteDecimal Boolean   @default(false) @map("permite_decimal")
+  products       Product[]
+
+  @@map("unidades_medida")
+}
+
+model Category {
+  id       Int       @id @default(autoincrement())
+  codigo   String    @unique @db.VarChar(24)
+  nombre   String    @unique @db.VarChar(80)
+  activo   Boolean   @default(true)
+  products Product[]
+
+  @@map("categorias")
+}
+
+model Supplier {
+  id        Int        @id @default(autoincrement())
+  nombre    String     @db.VarChar(120)
+  ruc       String?    @db.VarChar(20)
+  telefono  String?    @db.VarChar(40)
+  activo    Boolean    @default(true)
+  purchases Purchase[]
+
+  @@map("proveedores")
+}
+
+model Product {
+  id                       Int                 @id @default(autoincrement())
+  codigoInterno            String              @unique @map("codigo_interno") @db.VarChar(24)
+  codigoBarras             String?             @unique @map("codigo_barras") @db.VarChar(64)
+  nombre                   String              @db.VarChar(120)
+  presentacion             String?             @db.VarChar(60)
+  contenidoNeto            Decimal?            @map("contenido_neto") @db.Decimal(10, 3)
+  unidadContenido          String?             @map("unidad_contenido") @db.VarChar(20)
+  variante                 String?             @db.VarChar(100)
+  categoriaId              Int                 @map("categoria_id")
+  categoria                Category            @relation(fields: [categoriaId], references: [id])
+  unidadStockId            Int                 @map("unidad_stock_id")
+  unidadStock              UnitOfMeasure       @relation(fields: [unidadStockId], references: [id])
+  permiteDecimal           Boolean             @default(false) @map("permite_decimal")
+  permiteVentaPorMonto     Boolean             @default(false) @map("permite_venta_por_monto")
+  precioVenta              Decimal             @map("precio_venta") @db.Decimal(12, 2)
+  costoReferencia          Decimal?            @map("costo_referencia") @db.Decimal(12, 2)
+  stockActual              Decimal             @default(0) @map("stock_actual") @db.Decimal(12, 3)
+  stockMinimo              Decimal             @default(0) @map("stock_minimo") @db.Decimal(12, 3)
+  stockPendienteAprobacion Decimal             @default(0) @map("stock_pendiente_aprobacion") @db.Decimal(12, 3)
+  tipoAfectacionIgv        String              @default("GRAVADO_18") @map("tipo_afectacion_igv") @db.VarChar(30)
+  visibleEcommerce         Boolean             @default(true) @map("visible_ecommerce")
+  slug                     String?             @unique @db.VarChar(150)
+  imagenUrl                String?             @map("imagen_url") @db.VarChar(255)
+  activo                   Boolean             @default(true)
+  createdAt                DateTime            @default(now()) @map("created_at")
+  updatedAt                DateTime            @updatedAt @map("updated_at")
+  promotionItems           PromotionItem[]
+  saleItems                SaleItem[]
+  movements                InventoryMovement[]
+  alerts                   InventoryAlert[]
+  images                   ProductImage[]
+  purchaseItems            PurchaseItem[]
+  stockLosses              StockLoss[]
+
+  @@index([nombre])
+  @@index([categoriaId])
+  @@index([activo])
+  @@map("productos")
+}
+
+model Promotion {
+  id          Int             @id @default(autoincrement())
+  codigo      String          @unique @db.VarChar(24)
+  nombre      String          @db.VarChar(140)
+  precioPromo Decimal         @map("precio_promo") @db.Decimal(12, 2)
+  activo      Boolean         @default(true)
+  fechaInicio DateTime?       @map("fecha_inicio")
+  fechaFin    DateTime?       @map("fecha_fin")
+  items         PromotionItem[]
+  saleItems     SaleItem[]
+  purchaseItems PurchaseItem[]
+
+  @@map("promociones")
+}
+
+model PromotionItem {
+  id                Int       @id @default(autoincrement())
+  promotionId       Int       @map("promotion_id")
+  promotion         Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  productId         Int       @map("product_id")
+  product           Product   @relation(fields: [productId], references: [id])
+  cantidadRequerida Decimal   @map("cantidad_requerida") @db.Decimal(12, 3)
+
+  @@unique([promotionId, productId])
+  @@map("promocion_detalles")
+}
+
+model SaleSequence {
+  prefijo      String @id @db.VarChar(10)
+  ultimoNumero Int    @default(0) @map("ultimo_numero")
+
+  @@map("secuencias_comprobante")
+}
+
+model Sale {
+  id                Int              @id @default(autoincrement())
+  idempotencyKey    String           @unique @map("idempotency_key") @db.VarChar(64)
+  numeroComprobante String           @unique @map("numero_comprobante") @db.VarChar(32)
+  terminalPrefijo   String           @default("PC1") @map("terminal_prefijo") @db.VarChar(10)
+  localSeq          Int?             @map("local_seq")
+  userId            Int              @map("user_id")
+  user              User             @relation(fields: [userId], references: [id])
+  clienteNombre     String?          @map("cliente_nombre") @db.VarChar(120)
+  estado            String           @default("COMPLETADA") @db.VarChar(30)
+  metodoPago        String           @default("EFECTIVO") @map("metodo_pago") @db.VarChar(30)
+  subtotal          Decimal          @db.Decimal(12, 2)
+  igv               Decimal          @default(0) @db.Decimal(12, 2)
+  total             Decimal          @db.Decimal(12, 2)
+  efectivoRecibido  Decimal          @map("efectivo_recibido") @db.Decimal(12, 2)
+  vuelto            Decimal          @db.Decimal(12, 2)
+  tieneAlertaStock  Boolean          @default(false) @map("tiene_alerta_stock")
+  notaAlerta        String?          @map("nota_alerta") @db.VarChar(255)
+  origen            String           @default("POS_WEB") @db.VarChar(30)
+  deviceCreatedAt   DateTime         @default(now()) @map("device_created_at")
+  serverCreatedAt   DateTime         @default(now()) @map("server_created_at")
+  items             SaleItem[]
+  alerts            InventoryAlert[]
+
+  @@index([serverCreatedAt])
+  @@index([userId])
+  @@map("ordenes")
+}
+
+model SaleItem {
+  id              Int        @id @default(autoincrement())
+  saleId          Int        @map("sale_id")
+  sale            Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId       Int?       @map("product_id")
+  product         Product?   @relation(fields: [productId], references: [id])
+  promotionId     Int?       @map("promotion_id")
+  promotion       Promotion? @relation(fields: [promotionId], references: [id])
+  codigoSnapshot        String     @map("codigo_snapshot") @db.VarChar(32)
+  nombreSnapshot        String     @map("nombre_snapshot") @db.VarChar(160)
+  detalleSnapshot       String?    @map("detalle_snapshot") @db.VarChar(160)
+  unidadSnapshot        String     @map("unidad_snapshot") @db.VarChar(24)
+  cantidad              Decimal    @db.Decimal(12, 3)
+  precioUnitario        Decimal    @map("precio_unitario") @db.Decimal(12, 2)
+  costoUnitarioSnapshot Decimal?   @map("costo_unitario_snapshot") @db.Decimal(12, 2)
+  subtotal              Decimal    @db.Decimal(12, 2)
+  ventaBajoAlerta       Boolean    @default(false) @map("venta_bajo_alerta")
+
+  @@index([saleId])
+  @@map("orden_detalles")
+}
+
+model InventoryMovement {
+  id            Int      @id @default(autoincrement())
+  productId     Int      @map("product_id")
+  product       Product  @relation(fields: [productId], references: [id])
+  tipo          String   @db.VarChar(40)
+  cantidadDelta Decimal  @map("cantidad_delta") @db.Decimal(12, 3)
+  stockAntes    Decimal  @map("stock_antes") @db.Decimal(12, 3)
+  stockDespues  Decimal  @map("stock_despues") @db.Decimal(12, 3)
+  referenciaTipo String? @map("referencia_tipo") @db.VarChar(40)
+  referenciaId  Int?     @map("referencia_id")
+  motivo        String?  @db.VarChar(200)
+  userId        Int?     @map("user_id")
+  user          User?    @relation(fields: [userId], references: [id])
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([productId, createdAt])
+  @@map("movimientos_inventario")
+}
+
+model InventoryAlert {
+  id             Int       @id @default(autoincrement())
+  tipo           String    @db.VarChar(40)
+  productId      Int       @map("product_id")
+  product        Product   @relation(fields: [productId], references: [id])
+  saleId         Int?      @map("sale_id")
+  sale           Sale?     @relation(fields: [saleId], references: [id])
+  mensaje        String    @db.VarChar(255)
+  resuelta       Boolean   @default(false)
+  notaResolucion String?   @map("nota_resolucion") @db.VarChar(255)
+  resueltaPorId  Int?      @map("resuelta_por_id")
+  resueltaPor    User?     @relation("AlertResolver", fields: [resueltaPorId], references: [id])
+  resueltaAt     DateTime? @map("resuelta_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([resuelta, createdAt])
+  @@map("alertas_inventario")
+}
+
+model ProductImage {
+  id          Int      @id @default(autoincrement())
+  productId   Int      @map("product_id")
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url         String   @db.VarChar(500)
+  orden       Int      @default(1)
+  esPrincipal Boolean  @default(false) @map("es_principal")
+  altText     String?  @map("alt_text") @db.VarChar(160)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([productId, orden])
+  @@map("imagenes_producto")
+}
+
+model Purchase {
+  id              Int            @id @default(autoincrement())
+  numeroCompra    String         @unique @map("numero_compra") @db.VarChar(32)
+  supplierId      Int?           @map("supplier_id")
+  supplier        Supplier?      @relation(fields: [supplierId], references: [id])
+  proveedorNombre String         @map("proveedor_nombre") @db.VarChar(140)
+  numeroDocumento String?        @map("numero_documento") @db.VarChar(50)
+  estado          String         @default("PENDIENTE") @db.VarChar(24)
+  total           Decimal        @db.Decimal(12, 2)
+  observacion     String?        @db.VarChar(255)
+  registradoPorId Int            @map("registrado_por_id")
+  registradoPor   User           @relation("PurchaseRegistrar", fields: [registradoPorId], references: [id])
+  aprobadoPorId   Int?           @map("aprobado_por_id")
+  aprobadoPor     User?          @relation("PurchaseApprover", fields: [aprobadoPorId], references: [id])
+  aprobadoAt      DateTime?      @map("aprobado_at")
+  notaRevision    String?        @map("nota_revision") @db.VarChar(255)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  items           PurchaseItem[]
+
+  @@index([estado, createdAt])
+  @@map("compras")
+}
+
+model PurchaseItem {
+  id            Int        @id @default(autoincrement())
+  purchaseId    Int        @map("purchase_id")
+  purchase      Purchase   @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId     Int        @map("product_id")
+  product       Product    @relation(fields: [productId], references: [id])
+  promotionId   Int?       @map("promotion_id")
+  promotion     Promotion? @relation(fields: [promotionId], references: [id])
+  cantidad      Decimal    @db.Decimal(12, 3)
+  costoUnitario Decimal    @map("costo_unitario") @db.Decimal(12, 2)
+  subtotal      Decimal    @db.Decimal(12, 2)
+
+  @@index([purchaseId])
+  @@map("compra_detalles")
+}
+
+model StockLoss {
+  id            Int      @id @default(autoincrement())
+  productId     Int      @map("product_id")
+  product       Product  @relation(fields: [productId], references: [id])
+  cantidad      Decimal  @db.Decimal(12, 3)
+  costoUnitario Decimal  @map("costo_unitario") @db.Decimal(12, 2)
+  valorPerdida  Decimal  @map("valor_perdida") @db.Decimal(12, 2)
+  motivoTipo    String   @map("motivo_tipo") @db.VarChar(40)
+  detalle       String?  @db.VarChar(255)
+  userId        Int      @map("user_id")
+  user          User     @relation("LossRegistrar", fields: [userId], references: [id])
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([productId])
+  @@map("perdidas_stock")
+}

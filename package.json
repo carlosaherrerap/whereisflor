@@ -1,0 +1,23 @@
+{
+  "name": "donde-flor-pos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sistema POS e Inventario Local para Minimarket Donde Flor",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@donde-flor/shared",
+    "build:api": "npm run build --workspace=@donde-flor/api",
+    "build:web": "npm run build --workspace=@donde-flor/web",
+    "build": "npm run build:shared && npm run build:web && npm run build:api",
+    "dev:api": "npm run dev --workspace=@donde-flor/api",
+    "dev:web": "npm run dev --workspace=@donde-flor/web",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=@donde-flor/api && npm run typecheck --workspace=@donde-flor/web",
+    "test": "npm run test --workspace=@donde-flor/shared && npm run test --workspace=@donde-flor/api",
+    "db:migrate:dev": "npm run db:migrate:dev --workspace=@donde-flor/api",
+    "db:migrate:deploy": "npm run db:migrate:deploy --workspace=@donde-flor/api",
+    "db:seed": "npm run db:seed --workspace=@donde-flor/api"
+  }
+}

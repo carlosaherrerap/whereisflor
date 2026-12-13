@@ -1,0 +1,45 @@
+# Dependencias
+node_modules/
+
+# Compilados y cachés
+dist/
+build/
+packages/*/dist/
+apps/*/dist/
+apps/web/.vite/
+*.tsbuildinfo
+.cache/
+coverage/
+
+# Variables de entorno y secretos (NUNCA subir .env a GitHub)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Datos reales de tienda (BD, respaldos y fotos subidas en PC1)
+pgdata/
+backups/*
+!backups/.gitkeep
+uploads/*
+!uploads/.gitkeep
+
+# Logs y temporales
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+tmp/
+temp/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+#otros
+docs/*
+db/*
