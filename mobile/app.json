@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Donde Flor POS",
+    "slug": "donde-flor-pos-tablet",
+    "version": "1.0.0",
+    "orientation": "landscape",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#FAF8F4"
+    },
+    "android": {
+      "package": "pe.dondeflor.pos",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF8F4"
+      },
+      "softwareKeyboardLayoutMode": "pan",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-font",
+      "expo-sharing",
+      "expo-status-bar",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permite seleccionar fotos para el catalogo de productos de Donde Flor."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f4ea250c-ec8e-4d33-b9d1-4585c00296c1"
+      }
+    }
+  }
+}

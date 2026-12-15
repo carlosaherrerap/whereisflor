@@ -100,6 +100,9 @@ export const saleLineInputSchema = z
 export const createSaleSchema = z.object({
   idempotencyKey: z.string().uuid('idempotencyKey debe ser UUID valido'),
   terminalPrefijo: z.enum(TERMINAL_PREFIXES).default('PC1'),
+  localSeq: z.coerce.number().int().positive().optional().nullable(),
+  origen: z.enum(['POS_WEB', 'APP_MOVIL']).default('POS_WEB'),
+  deviceCreatedAt: z.string().datetime().optional(),
   clienteNombre: z
     .string()
     .trim()

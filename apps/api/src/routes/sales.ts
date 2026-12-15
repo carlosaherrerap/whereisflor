@@ -416,6 +416,7 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
             idempotencyKey: input.idempotencyKey,
             numeroComprobante,
             terminalPrefijo: input.terminalPrefijo,
+            localSeq: input.localSeq ?? null,
             userId: request.authUser!.id,
             clienteNombre: input.clienteNombre,
             estado: 'COMPLETADA',
@@ -427,7 +428,8 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
             vuelto: vuelto.toFixed(2),
             tieneAlertaStock,
             notaAlerta: notaAlerta ? notaAlerta.slice(0, 255) : null,
-            origen: 'POS_WEB',
+            origen: input.origen ?? 'POS_WEB',
+            ...(input.deviceCreatedAt ? { deviceCreatedAt: new Date(input.deviceCreatedAt) } : {}),
             items: {
               create: preparedLines.map((l) => ({
                 productId: l.productId,

@@ -1,5 +1,9 @@
 # Dependencias
 node_modules/
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
 
 # Compilados y cachés
 dist/
@@ -13,9 +17,30 @@ coverage/
 
 # Variables de entorno y secretos (NUNCA subir .env a GitHub)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
+mobile/.env
+mobile/.env.*
+
+# App movil: binarios y llaves de firma (NUNCA subir)
+*.apk
+*.aab
+*.ipa
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+mobile/dist/
+mobile/web-build/
+mobile/.expo-shared/
+mobile/expo-env.d.ts
+
+# Volcados SQL de datos reales (las migraciones de Prisma si se versionan)
+backup_*.sql
+*.dump
+!apps/api/prisma/migrations/**/*.sql
 
 # Datos reales de tienda (BD, respaldos y fotos subidas en PC1)
 pgdata/

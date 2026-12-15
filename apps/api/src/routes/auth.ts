@@ -83,6 +83,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const storeConfig = await prisma.storeConfig.findUnique({ where: { id: 1 } });
 
       return reply.send({
+        token,
         user: {
           id: user.id,
           username: user.username,

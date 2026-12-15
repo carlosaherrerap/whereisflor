@@ -12,6 +12,8 @@
     "build:api": "npm run build --workspace=@donde-flor/api",
     "build:web": "npm run build --workspace=@donde-flor/web",
     "build": "npm run build:shared && npm run build:web && npm run build:api",
+    "start": "node apps/api/dist/server.js",
+    "serve": "npm run build && npm run start",
     "dev:api": "npm run dev --workspace=@donde-flor/api",
     "dev:web": "npm run dev --workspace=@donde-flor/web",
     "typecheck": "npm run build:shared && npm run typecheck --workspace=@donde-flor/api && npm run typecheck --workspace=@donde-flor/web",
