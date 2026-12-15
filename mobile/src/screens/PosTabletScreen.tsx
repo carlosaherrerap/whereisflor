@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -24,13 +24,18 @@ import {
   type PromotionItem,
   type QueuedSaleRecord,
   type SaleRecord,
+  type ScannerConfig,
   type StockShortageItem,
   type StoreConfigItem,
+  type UnitItem,
 } from '../types';
 import { MobileApiError, resolveMediaUrl, submitSaleToServer } from '../lib/api';
 import { allocateNextLocalSeq, loadQueue, saveQueue } from '../lib/storage';
 import { formatPen, formatQty, generateUuidV4 } from '../lib/uuid';
+import { findProductByScan, normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 import { BulkModal } from '../components/BulkModal';
+import { ProductFormModal } from '../components/ProductFormModal';
 import { ProductInfoModal } from '../components/ProductInfoModal';
 import { ReceiptModal } from '../components/ReceiptModal';
 
@@ -38,11 +43,15 @@ interface PosTabletScreenProps {
   session: AuthSession;
   storeConfig: StoreConfigItem | null;
   categories: CategoryItem[];
+  units: UnitItem[];
   products: ProductItem[];
   promotions: PromotionItem[];
+  scannerConfig: ScannerConfig;
+  onScannerConfigChange: (config: ScannerConfig) => void;
   netOk: boolean;
   dbOk: boolean;
   onSaleCompleted: () => void;
+  onCatalogMutated: () => void;
   onQueueUpdated: (queue: QueuedSaleRecord[]) => void;
   onProductUpdated: (product: ProductItem) => void;
   onSessionExpired: () => void;
@@ -77,22 +86,44 @@ export function PosTabletScreen({
   session,
   storeConfig,
   categories,
+  units,
   products,
   promotions,
+  scannerConfig,
+  onScannerConfigChange,
   netOk,
   dbOk,
   onSaleCompleted,
+  onCatalogMutated,
   onQueueUpdated,
   onProductUpdated,
   onSessionExpired,
 }: PosTabletScreenProps) {
   const { width } = useWindowDimensions();
   const gridCols = width >= 1160 ? 3 : 2;
+  const searchInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const canCreateFromScan =
+    session.user.role === 'admin' || session.user.role === 'jefe_tienda';
 
   const [selectedCategory, setSelectedCategory] = useState<number | 'ALL' | 'COMBOS'>('ALL');
   const [search, setSearch] = useState('');
+  const [notFoundBarcode, setNotFoundBarcode] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [createBarcodeDraft, setCreateBarcodeDraft] = useState<string | null>(null);
+  const [showSoftKeyboard, setShowSoftKeyboard] = useState(!scannerConfig.hideSoftKeyboard);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [clienteNombre, setClienteNombre] = useState('');
+
+  useEffect(() => {
+    setShowSoftKeyboard(!scannerConfig.hideSoftKeyboard);
+  }, [scannerConfig.hideSoftKeyboard]);
+
+  const refocusScanner = useCallback(() => {
+    if (!scannerConfig.continuousFocus) return;
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 70);
+  }, [scannerConfig.continuousFocus]);
   const [metodoPago, setMetodoPago] = useState<PaymentMethod>('EFECTIVO');
   const [cashReceived, setCashReceived] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateUuidV4());
@@ -369,23 +400,47 @@ export function PosTabletScreen({
     }
   };
 
-  const handleSearchSubmit = () => {
-    const term = search.trim().toLowerCase();
-    if (!term) return;
-    const exact = products.find(
-      (p) =>
-        p.activo &&
-        (p.codigoInterno.toLowerCase() === term ||
-          (p.codigoBarras && p.codigoBarras.toLowerCase() === term)),
-    );
-    if (exact) {
-      if (exact.permiteDecimal) {
-        setBulkProduct(exact);
-      } else {
-        addProduct(exact, 1);
+  const processBarcodeScan = useCallback(
+    (rawTerm: string, source: 'enter' | 'auto', isRapidBurst: boolean) => {
+      const term = normalizeBarcodeInput(rawTerm);
+      if (!term) return;
+
+      const exact = findProductByScan(products, term);
+      if (exact) {
+        setNotFoundBarcode(null);
+        setSearch('');
+        if (exact.permiteDecimal) {
+          setBulkProduct(exact);
+          setScanNotice(`Producto a granel listo: ${exact.nombre}`);
+        } else {
+          addProduct(exact, 1);
+          setScanNotice(`+1 ${exact.nombre} (${exact.codigoBarras || exact.codigoInterno})`);
+          refocusScanner();
+        }
+        return;
       }
-      setSearch('');
-    }
+
+      if (source === 'enter' || isRapidBurst || /^\d{4,}$/.test(term)) {
+        setScanNotice(null);
+        setNotFoundBarcode(term);
+        setSearch('');
+        refocusScanner();
+      }
+    },
+    [products, addProduct, refocusScanner],
+  );
+
+  const { handleTextChange: handleScannerChange, resetBurst: resetScannerBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code, meta) => {
+        processBarcodeScan(code, 'auto', meta.isRapidBurst);
+      },
+    });
+
+  const handleSearchSubmit = () => {
+    resetScannerBurst();
+    processBarcodeScan(search, 'enter', false);
   };
 
   return (
@@ -443,24 +498,120 @@ export function PosTabletScreen({
         })}
       </ScrollView>
 
-      {/* Columna 2: Buscador, Combos y Grilla */}
+      {/* Columna 2: Buscador sincronizado POS-D, Combos y Grilla */}
       <View style={styles.catalogCol}>
         <View style={styles.searchBar}>
-          <MaterialCommunityIcons name="magnify" size={21} color={DF_COLORS.accent} />
+          <MaterialCommunityIcons name="barcode-scan" size={20} color={DF_COLORS.accent} />
           <TextInput
+            ref={searchInputRef}
             value={search}
-            onChangeText={setSearch}
+            onChangeText={(txt) => {
+              const cleaned = txt.replace(/[\r\n]+/g, '');
+              setSearch(cleaned);
+              if (notFoundBarcode && cleaned.length > 0) setNotFoundBarcode(null);
+              handleScannerChange(cleaned);
+            }}
             onSubmitEditing={handleSearchSubmit}
-            placeholder="Buscar nombre, p00001, codigo de barras o presentacion..."
+            blurOnSubmit={false}
+            returnKeyType="search"
+            showSoftInputOnFocus={showSoftKeyboard}
+            autoFocus={scannerConfig.continuousFocus}
+            placeholder="Escanea codigo de barras o busca nombre, p00001..."
             placeholderTextColor={DF_COLORS.inkMuted}
             style={styles.searchInput}
           />
           {search ? (
-            <Pressable onPress={() => setSearch('')} style={styles.searchClear}>
+            <Pressable
+              onPress={() => {
+                resetScannerBurst();
+                setSearch('');
+                refocusScanner();
+              }}
+              style={styles.searchClear}
+            >
               <Text style={styles.searchClearText}>Limpiar</Text>
             </Pressable>
           ) : null}
+          <Pressable
+            onPress={() => {
+              const nextFocus = !scannerConfig.continuousFocus;
+              onScannerConfigChange({ ...scannerConfig, continuousFocus: nextFocus });
+              if (nextFocus) {
+                setTimeout(() => searchInputRef.current?.focus(), 60);
+              }
+            }}
+            style={[
+              styles.scannerPillBtn,
+              scannerConfig.continuousFocus && styles.scannerPillBtnActive,
+            ]}
+          >
+            <MaterialCommunityIcons
+              name="barcode-scan"
+              size={14}
+              color={scannerConfig.continuousFocus ? DF_COLORS.white : DF_COLORS.ink}
+            />
+            <Text
+              style={[
+                styles.scannerPillText,
+                scannerConfig.continuousFocus && styles.scannerPillTextActive,
+              ]}
+            >
+              {scannerConfig.continuousFocus
+                ? scannerConfig.triggerMode === 'auto'
+                  ? 'Auto listo'
+                  : 'Escaner listo'
+                : 'Manual'}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              const nextKb = !showSoftKeyboard;
+              setShowSoftKeyboard(nextKb);
+              setTimeout(() => searchInputRef.current?.focus(), 60);
+            }}
+            style={[styles.scannerPillBtn, showSoftKeyboard && styles.scannerPillBtnSoft]}
+          >
+            <MaterialCommunityIcons
+              name={showSoftKeyboard ? 'keyboard-outline' : 'keyboard-off-outline'}
+              size={14}
+              color={DF_COLORS.ink}
+            />
+            <Text style={styles.scannerPillText}>{showSoftKeyboard ? 'Teclado' : 'Sin tec.'}</Text>
+          </Pressable>
         </View>
+
+        {notFoundBarcode ? (
+          <View style={styles.notFoundBanner}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={16} color={DF_COLORS.accent} />
+            <Text style={styles.notFoundText}>
+              Codigo no encontrado: <Text style={{ fontFamily: DF_FONTS.extraBold }}>{notFoundBarcode}</Text>
+            </Text>
+            {canCreateFromScan ? (
+              <Pressable
+                onPress={() => setCreateBarcodeDraft(notFoundBarcode)}
+                style={styles.notFoundCreateBtn}
+              >
+                <MaterialCommunityIcons name="plus" size={14} color={DF_COLORS.white} />
+                <Text style={styles.notFoundCreateText}>Crear producto</Text>
+              </Pressable>
+            ) : null}
+            <Pressable onPress={() => setNotFoundBarcode(null)}>
+              <MaterialCommunityIcons name="close" size={16} color={DF_COLORS.inkMuted} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {scanNotice ? (
+          <View style={styles.scanOkBanner}>
+            <MaterialCommunityIcons name="check-circle-outline" size={15} color={DF_COLORS.sage} />
+            <Text style={styles.scanOkText} numberOfLines={1}>
+              {scanNotice}
+            </Text>
+            <Pressable onPress={() => setScanNotice(null)}>
+              <MaterialCommunityIcons name="close" size={15} color={DF_COLORS.inkMuted} />
+            </Pressable>
+          </View>
+        ) : null}
 
         {offlineNotice ? (
           <View style={styles.offlineBanner}>
@@ -842,10 +993,14 @@ export function PosTabletScreen({
       <BulkModal
         visible={Boolean(bulkProduct)}
         product={bulkProduct}
-        onClose={() => setBulkProduct(null)}
+        onClose={() => {
+          setBulkProduct(null);
+          refocusScanner();
+        }}
         onConfirm={(prod, qty) => {
           addProduct(prod, qty);
           setBulkProduct(null);
+          refocusScanner();
         }}
       />
 
@@ -853,7 +1008,10 @@ export function PosTabletScreen({
         session={session}
         product={infoProduct}
         visible={Boolean(infoProduct)}
-        onClose={() => setInfoProduct(null)}
+        onClose={() => {
+          setInfoProduct(null);
+          refocusScanner();
+        }}
         onProductUpdated={(updated) => {
           setInfoProduct(updated);
           onProductUpdated(updated);
@@ -864,8 +1022,34 @@ export function PosTabletScreen({
         sale={completedSale}
         storeConfig={storeConfig}
         visible={Boolean(completedSale)}
-        onClose={() => setCompletedSale(null)}
+        onClose={() => {
+          setCompletedSale(null);
+          refocusScanner();
+        }}
       />
+
+      {canCreateFromScan ? (
+        <ProductFormModal
+          session={session}
+          visible={Boolean(createBarcodeDraft)}
+          product={null}
+          categories={categories}
+          units={units}
+          canEditCost={session.user.role === 'admin'}
+          initialBarcode={createBarcodeDraft}
+          scannerConfig={scannerConfig}
+          onClose={() => {
+            setCreateBarcodeDraft(null);
+            refocusScanner();
+          }}
+          onSaved={() => {
+            setNotFoundBarcode(null);
+            setCreateBarcodeDraft(null);
+            onCatalogMutated();
+            refocusScanner();
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -1482,5 +1666,80 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: DF_FONTS.extraBold,
     color: DF_COLORS.white,
+  },
+  scannerPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: DF_COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: DF_COLORS.borderStrong,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  scannerPillBtnActive: {
+    backgroundColor: DF_COLORS.accent,
+    borderColor: DF_COLORS.accent,
+  },
+  scannerPillBtnSoft: {
+    backgroundColor: DF_COLORS.accentTint,
+    borderColor: DF_COLORS.accent,
+  },
+  scannerPillText: {
+    fontSize: 11,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.ink,
+  },
+  scannerPillTextActive: {
+    color: DF_COLORS.white,
+  },
+  notFoundBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: DF_COLORS.accentTint,
+    borderWidth: 1,
+    borderColor: DF_COLORS.accentBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 6,
+  },
+  notFoundText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: DF_FONTS.bold,
+    color: DF_COLORS.ink,
+  },
+  notFoundCreateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: DF_COLORS.accent,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  notFoundCreateText: {
+    fontSize: 11,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.white,
+  },
+  scanOkBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: DF_COLORS.sageTint,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 6,
+  },
+  scanOkText: {
+    flex: 1,
+    fontSize: 11,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.sageText,
   },
 });

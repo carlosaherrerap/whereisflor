@@ -404,3 +404,12 @@ export interface QueuedSaleRecord {
     cantidad: number;
   }>;
 }
+
+export type ScannerTriggerMode = 'enter' | 'auto';
+
+export interface ScannerConfig {
+  triggerMode: ScannerTriggerMode;
+  continuousFocus: boolean;
+  hideSoftKeyboard: boolean;
+}
+

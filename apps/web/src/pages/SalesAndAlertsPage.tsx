@@ -1,6 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Eye, FileDown, Settings2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Barcode,
+  CheckCircle2,
+  CornerDownLeft,
+  Eye,
+  FileDown,
+  Settings2,
+  Zap,
+} from 'lucide-react';
 import {
   canManageAlerts,
   formatPen,
@@ -10,7 +19,13 @@ import {
 import { apiRequest } from '../lib/api';
 import { downloadTicketPdf } from '../lib/ticket-pdf';
 import { useAuth } from '../lib/auth-context';
-import type { InventoryAlertDto, SaleDto, StoreConfigDto } from '../types';
+import {
+  findProductByScan,
+  normalizeBarcodeInput,
+  useBarcodeAutoScan,
+  useScannerConfig,
+} from '../lib/scanner-config';
+import type { InventoryAlertDto, ProductDto, SaleDto, StoreConfigDto } from '../types';
 import { ParallaxHeader } from '../components/ParallaxHeader';
 import { ReceiptDialog } from '../components/ReceiptDialog';
 import { MatteFloatingInput } from '../components/MatteFloatingInput';
@@ -24,6 +39,13 @@ export function SalesAndAlertsPage() {
 
   const [selectedSale, setSelectedSale] = useState<SaleDto | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<number, string>>({});
+  const [scannerConfig, setScannerConfig] = useScannerConfig();
+  const [scannerTestValue, setScannerTestValue] = useState('');
+  const [scannerTestResult, setScannerTestResult] = useState<{
+    code: string;
+    productName: string | null;
+    via: 'enter' | 'auto';
+  } | null>(null);
 
   // Formulario de configuracion tienda (solo Admin)
   const [nombreComercial, setNombreComercial] = useState(storeConfig?.nombreComercial || 'Donde Flor');
@@ -55,6 +77,34 @@ export function SalesAndAlertsPage() {
     enabled: canSeeAlerts,
     refetchInterval: 10000,
   });
+
+  const productsTestQuery = useQuery({
+    queryKey: ['products-scanner-test'],
+    queryFn: () => apiRequest<{ products: ProductDto[] }>('/api/products?includeInactive=true'),
+  });
+
+  const runScannerTest = useCallback(
+    (rawCode: string, via: 'enter' | 'auto') => {
+      const code = normalizeBarcodeInput(rawCode);
+      if (!code) return;
+      const list = productsTestQuery.data?.products ?? [];
+      const match = findProductByScan(list, code, { includeInactive: true });
+      setScannerTestResult({
+        code,
+        productName: match ? `${match.nombre} (${match.codigoInterno})` : null,
+        via,
+      });
+      setScannerTestValue('');
+    },
+    [productsTestQuery.data?.products],
+  );
+
+  const { handleTextChange: handleScannerTestChange, resetBurst: resetScannerTestBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      allowSlowInput: true,
+      onAutoScan: (code) => runScannerTest(code, 'auto'),
+    });
 
   const resolveAlertMutation = useMutation({
     mutationFn: ({ id, notaResolucion }: { id: number; notaResolucion: string }) =>
@@ -270,6 +320,176 @@ export function SalesAndAlertsPage() {
             ) : null}
           </tbody>
         </table>
+      </section>
+
+      {/* Configuracion de Lector de Barras (POS-D PRO DESK - Todos los usuarios) */}
+      <section className="rounded-2xl p-5" style={{ backgroundColor: 'var(--df-surface)' }}>
+        <div className="mb-2 flex items-center gap-2">
+          <Barcode className="h-5 w-5" style={{ color: 'var(--df-accent)' }} />
+          <h2 className="font-display text-xl font-bold text-[#362D29]">
+            Configuracion de Lector de Barras (POS-D PRO DESK)
+          </h2>
+        </div>
+        <p className="mb-4 text-xs text-[#6B625B]">
+          Elige si el lector envia Enter al finalizar cada lectura o si debe procesarse automaticamente al terminar de leer.
+        </p>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setScannerConfig({ ...scannerConfig, triggerMode: 'enter' })}
+            className="rounded-xl border px-4 py-3 text-left transition-colors duration-150 df-linear"
+            style={{
+              backgroundColor:
+                scannerConfig.triggerMode === 'enter'
+                  ? 'var(--df-accent-soft)'
+                  : 'var(--df-surface-paper)',
+              borderColor:
+                scannerConfig.triggerMode === 'enter'
+                  ? 'var(--df-accent)'
+                  : 'var(--df-border)',
+            }}
+          >
+            <div className="flex items-center gap-2 font-bold text-sm text-[#362D29]">
+              <CornerDownLeft
+                className="h-4 w-4"
+                style={{
+                  color:
+                    scannerConfig.triggerMode === 'enter' ? 'var(--df-accent)' : '#6B625B',
+                }}
+              />
+              Escaneo + Enter
+            </div>
+            <p className="mt-1 text-xs text-[#6B625B]">
+              Modo recomendado de fabrica: el lector termina con Enter y agrega el producto al instante.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setScannerConfig({ ...scannerConfig, triggerMode: 'auto' })}
+            className="rounded-xl border px-4 py-3 text-left transition-colors duration-150 df-linear"
+            style={{
+              backgroundColor:
+                scannerConfig.triggerMode === 'auto'
+                  ? 'var(--df-accent-soft)'
+                  : 'var(--df-surface-paper)',
+              borderColor:
+                scannerConfig.triggerMode === 'auto'
+                  ? 'var(--df-accent)'
+                  : 'var(--df-border)',
+            }}
+          >
+            <div className="flex items-center gap-2 font-bold text-sm text-[#362D29]">
+              <Zap
+                className="h-4 w-4"
+                style={{
+                  color: scannerConfig.triggerMode === 'auto' ? 'var(--df-accent)' : '#6B625B',
+                }}
+              />
+              Solo Escaneo (automatico)
+            </div>
+            <p className="mt-1 text-xs text-[#6B625B]">
+              Detecta automaticamente el fin de la lectura USB sin necesidad de presionar Enter.
+            </p>
+          </button>
+        </div>
+
+        <div
+          className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+          style={{
+            backgroundColor: 'var(--df-surface-paper)',
+            borderColor: 'var(--df-border)',
+          }}
+        >
+          <div>
+            <p className="text-sm font-bold text-[#362D29]">
+              Foco continuo manos libres en Caja POS
+            </p>
+            <p className="text-xs text-[#6B625B]">
+              Mantiene el cursor listo en el buscador para escanear un producto tras otro sin hacer clic.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setScannerConfig({
+                ...scannerConfig,
+                continuousFocus: !scannerConfig.continuousFocus,
+              })
+            }
+            className="rounded-xl px-4 py-2 text-xs font-bold transition-colors duration-150 df-linear"
+            style={{
+              backgroundColor: scannerConfig.continuousFocus
+                ? 'var(--df-sage)'
+                : 'var(--df-surface-alt)',
+              color: scannerConfig.continuousFocus ? '#FFFFFF' : '#362D29',
+            }}
+          >
+            {scannerConfig.continuousFocus ? 'Activado' : 'Desactivado'}
+          </button>
+        </div>
+
+        <div
+          className="mt-3 rounded-xl border p-3.5"
+          style={{
+            backgroundColor: 'var(--df-surface-paper)',
+            borderColor: 'var(--df-border)',
+          }}
+        >
+          <div className="flex flex-wrap items-end gap-2">
+            <MatteFloatingInput
+              label="Probar lector POS-D PRO DESK aqui"
+              value={scannerTestValue}
+              onChange={(val) => {
+                setScannerTestValue(val);
+                handleScannerTestChange(val);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  resetScannerTestBurst();
+                  runScannerTest(scannerTestValue, 'enter');
+                }
+              }}
+              containerClassName="flex-1 min-w-[240px]"
+            />
+            {scannerTestValue ? (
+              <button
+                type="button"
+                onClick={() => {
+                  resetScannerTestBurst();
+                  setScannerTestValue('');
+                }}
+                className="rounded-xl px-3 py-2 text-xs font-semibold text-[#362D29]"
+                style={{ backgroundColor: 'var(--df-surface)' }}
+              >
+                Limpiar
+              </button>
+            ) : null}
+          </div>
+          {scannerTestResult ? (
+            <div
+              className="mt-2 rounded-lg px-3 py-2 text-xs"
+              style={{ backgroundColor: 'var(--df-surface)' }}
+            >
+              <span className="font-bold text-[#362D29]">
+                Leido ({scannerTestResult.via === 'auto' ? 'Solo Escaneo' : 'Escaneo + Enter'}):{' '}
+                {scannerTestResult.code}
+              </span>
+              <span
+                className="ml-2 font-semibold"
+                style={{
+                  color: scannerTestResult.productName ? 'var(--df-sage)' : 'var(--df-accent)',
+                }}
+              >
+                {scannerTestResult.productName
+                  ? `· Coincide con: ${scannerTestResult.productName}`
+                  : '· Codigo nuevo aun no asignado.'}
+              </span>
+            </div>
+          ) : null}
+        </div>
       </section>
 
       {/* Parametros Institucionales (solo Admin, listos para cuando llegue RUC / Regimen / Direccion) */}

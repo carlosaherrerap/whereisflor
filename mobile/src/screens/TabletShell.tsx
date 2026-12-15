@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Network from 'expo-network';
 import { DF_COLORS, DF_FONTS } from '../theme';
 import {
   canViewAnalytics,
@@ -12,6 +13,7 @@ import {
   type ProductItem,
   type PromotionItem,
   type QueuedSaleRecord,
+  type ScannerConfig,
   type StoreConfigItem,
   type TabletRoute,
   type UnitItem,
@@ -25,9 +27,12 @@ import {
   resolveMediaUrl,
 } from '../lib/api';
 import {
+  DEFAULT_SCANNER_CONFIG,
   loadCachedCatalog,
   loadQueue,
+  loadScannerConfig,
   saveCachedCatalog,
+  saveScannerConfig,
   saveSession,
 } from '../lib/storage';
 import { syncPendingQueueInOrder } from '../lib/offlineQueue';
@@ -63,6 +68,7 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
 
   const [queue, setQueue] = useState<QueuedSaleRecord[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [scannerConfig, setScannerConfig] = useState<ScannerConfig>(DEFAULT_SCANNER_CONFIG);
   const syncLockRef = useRef(false);
 
   const handleExpired = useCallback(() => {
@@ -90,10 +96,15 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
         ...bundle,
         updatedAt: new Date().toISOString(),
       });
+      setNetOk(true);
+      setDbOk(true);
     } catch (err) {
       if (err instanceof MobileApiError && err.status === 401) {
         handleExpired();
         return;
+      }
+      if (!(err instanceof MobileApiError)) {
+        setDbOk(false);
       }
       const cached = await loadCachedCatalog();
       if (cached) {
@@ -112,9 +123,15 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
       setNotifications(res.notifications ?? []);
       setTotalNotifications(res.totalCount ?? 0);
       setCriticalItems(res.criticalBannerItems ?? []);
+      setNetOk(true);
+      setDbOk(true);
     } catch (err) {
       if (err instanceof MobileApiError && err.status === 401) {
         handleExpired();
+        return;
+      }
+      if (!(err instanceof MobileApiError)) {
+        setDbOk(false);
       }
     }
   }, [session, handleExpired]);
@@ -140,9 +157,10 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
     }
   }, [session, handleExpired, refreshCatalog, refreshNotifications]);
 
-  // Carga inicial desde cache + servidor
+  // Carga inicial desde cache + servidor + config escaner local
   useEffect(() => {
     void loadQueue().then(setQueue);
+    void loadScannerConfig().then(setScannerConfig);
     void loadCachedCatalog().then((cached) => {
       if (cached) {
         setCategories(cached.categories);
@@ -174,32 +192,80 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
     return () => clearTimeout(timeout);
   }, [session.user.sessionWindow?.msUntilMidnight, handleExpired]);
 
-  // Monitor cada 1 segundo: Red + BD + autosincronizacion ordenada localSeq
+  const verifyServerOnce = useCallback(async () => {
+    const netState = await Network.getNetworkStateAsync().catch(() => null);
+    const osConnected = netState ? Boolean(netState.isConnected && netState.isInternetReachable !== false) : true;
+    setNetOk(osConnected);
+    if (!osConnected) {
+      setDbOk(false);
+      return;
+    }
+
+    const status = await checkServerHealth(session.serverUrl);
+    setNetOk(osConnected && status.netOk);
+    setDbOk(status.dbOk);
+
+    if (osConnected && status.netOk && status.dbOk) {
+      const current = await loadQueue();
+      if (current.some((q) => q.status === 'PENDIENTE')) {
+        void runOrderedSync();
+      }
+    }
+  }, [session.serverUrl, runOrderedSync]);
+
+  // Deteccion interna de red del dispositivo (sin sondeo cada 1 segundo al servidor).
   useEffect(() => {
     let active = true;
-    const poll = async () => {
-      const status = await checkServerHealth(session.serverUrl);
-      if (!active) return;
-      setNetOk(status.netOk);
-      setDbOk(status.dbOk);
+    let lastNetOk: boolean | null = null;
 
-      if (status.netOk && status.dbOk) {
-        const current = await loadQueue();
-        if (current.some((q) => q.status === 'PENDIENTE')) {
-          void runOrderedSync();
-        }
+    const applyDeviceNetwork = (isConnected?: boolean | null, isReachable?: boolean | null) => {
+      if (!active) return;
+      const connected = Boolean(isConnected && isReachable !== false);
+      setNetOk(connected);
+      if (!connected) {
+        setDbOk(false);
+      } else if (lastNetOk === false) {
+        void verifyServerOnce();
       }
+      lastNetOk = connected;
     };
 
-    void poll();
-    const interval = setInterval(() => {
-      void poll();
-    }, 1000);
+    void Network.getNetworkStateAsync()
+      .then((state) => {
+        if (!active) return;
+        const connected = Boolean(state.isConnected && state.isInternetReachable !== false);
+        lastNetOk = connected;
+        setNetOk(connected);
+        if (!connected) {
+          setDbOk(false);
+        } else {
+          void verifyServerOnce();
+        }
+      })
+      .catch(() => {
+        void verifyServerOnce();
+      });
+
+    const subscription = Network.addNetworkStateListener((event) => {
+      applyDeviceNetwork(event.isConnected, event.isInternetReachable);
+    });
+
     return () => {
       active = false;
-      clearInterval(interval);
+      subscription.remove();
     };
-  }, [session.serverUrl, runOrderedSync]);
+  }, [verifyServerOnce]);
+
+  // Reintento ligero cada 30s unicamente mientras existan operaciones pendientes por sincronizar.
+  const hasPendingQueue = queue.some((q) => q.status === 'PENDIENTE');
+  useEffect(() => {
+    if (!hasPendingQueue || !netOk) return;
+    void runOrderedSync();
+    const id = setInterval(() => {
+      void runOrderedSync();
+    }, 30000);
+    return () => clearInterval(id);
+  }, [hasPendingQueue, netOk, runOrderedSync]);
 
   const pendingQueueCount = queue.filter((q) => q.status !== 'SINCRONIZADO').length;
   const showCriticalBanner =
@@ -236,6 +302,11 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
     };
     void saveSession(nextSession);
     onSessionChange(nextSession);
+  };
+
+  const handleScannerConfigChange = (next: ScannerConfig) => {
+    setScannerConfig(next);
+    void saveScannerConfig(next);
   };
 
   return (
@@ -291,9 +362,13 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
           })}
         </ScrollView>
 
-        {/* Estado Red|BD 1s, Campana, Caja activa y Usuario Cierra 00:00 */}
+        {/* Estado interno de red + BD (clic para comprobar manualmente) */}
         <View style={styles.rightGroup}>
-          <View style={styles.healthPill}>
+          <Pressable
+            onPress={() => void verifyServerOnce()}
+            style={styles.healthPill}
+            accessibilityLabel="Verificar estado de red y base de datos"
+          >
             <View style={styles.healthItem}>
               <MaterialCommunityIcons
                 name={netOk ? 'wifi' : 'wifi-off'}
@@ -319,7 +394,7 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
                 BD
               </Text>
             </View>
-          </View>
+          </Pressable>
 
           <NotificationsBellModal
             notifications={notifications}
@@ -394,11 +469,18 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
             session={session}
             storeConfig={storeConfig}
             categories={categories}
+            units={units}
             products={products}
             promotions={promotions}
+            scannerConfig={scannerConfig}
+            onScannerConfigChange={handleScannerConfigChange}
             netOk={netOk}
             dbOk={dbOk}
             onSaleCompleted={() => {
+              void refreshCatalog();
+              void refreshNotifications();
+            }}
+            onCatalogMutated={() => {
               void refreshCatalog();
               void refreshNotifications();
             }}
@@ -414,6 +496,7 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
             categories={categories}
             units={units}
             fallbackProducts={products}
+            scannerConfig={scannerConfig}
             onCatalogMutated={() => {
               void refreshCatalog();
               void refreshNotifications();
@@ -425,6 +508,7 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
             session={session}
             products={products}
             promotions={promotions}
+            scannerConfig={scannerConfig}
             onInventoryMutated={() => {
               void refreshCatalog();
               void refreshNotifications();
@@ -435,6 +519,9 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
           <SalesAndAlertsScreen
             session={session}
             storeConfig={storeConfig}
+            products={products}
+            scannerConfig={scannerConfig}
+            onScannerConfigChange={handleScannerConfigChange}
             onStoreConfigUpdated={handleStoreConfigUpdated}
             onAlertsMutated={() => void refreshNotifications()}
             onSessionExpired={handleExpired}
@@ -443,6 +530,7 @@ export function TabletShell({ session, onSessionChange }: TabletShellProps) {
           <AnalyticsScreen
             session={session}
             products={products}
+            scannerConfig={scannerConfig}
             onInventoryMutated={() => {
               void refreshCatalog();
               void refreshNotifications();

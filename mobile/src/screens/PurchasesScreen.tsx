@@ -9,6 +9,7 @@ import {
   type ProductItem,
   type PromotionItem,
   type PurchaseRecord,
+  type ScannerConfig,
   type SupplierItem,
 } from '../types';
 import {
@@ -19,11 +20,14 @@ import {
   reviewPurchaseApi,
 } from '../lib/api';
 import { formatPen, formatQty } from '../lib/uuid';
+import { findProductByScan, normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 
 interface PurchasesScreenProps {
   session: AuthSession;
   products: ProductItem[];
   promotions: PromotionItem[];
+  scannerConfig: ScannerConfig;
   onInventoryMutated: () => void;
   onSessionExpired: () => void;
 }
@@ -44,6 +48,7 @@ export function PurchasesScreen({
   session,
   products,
   promotions,
+  scannerConfig,
   onInventoryMutated,
   onSessionExpired,
 }: PurchasesScreenProps) {
@@ -111,15 +116,27 @@ export function PurchasesScreen({
           (p) =>
             p.nombre.toLowerCase().includes(term) ||
             p.codigoInterno.toLowerCase().includes(term) ||
+            (p.codigoBarras?.toLowerCase().includes(term) ?? false) ||
             p.detalleComercial.toLowerCase().includes(term),
         );
     return list.slice(0, 8);
   }, [products, itemSearch]);
 
-  const handleSelectProduct = (p: ProductItem) => {
+  const handleSelectProduct = useCallback((p: ProductItem) => {
     setSelectedProductId(p.id);
     setLineCost(String(p.costoReferencia ?? p.precioVenta));
-  };
+  }, []);
+
+  const { handleTextChange: handlePurchaseScanChange, resetBurst: resetPurchaseScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        const match = findProductByScan(products, code, { includeInactive: true });
+        if (match) {
+          handleSelectProduct(match);
+        }
+      },
+    });
 
   const handleSelectPromo = (promo: PromotionItem) => {
     setSelectedPromoId(promo.id);
@@ -371,14 +388,39 @@ export function PurchasesScreen({
           {itemKind === 'product' ? (
             <>
               <View style={styles.miniSearch}>
-                <MaterialCommunityIcons name="magnify" size={16} color={DF_COLORS.accent} />
+                <MaterialCommunityIcons name="barcode-scan" size={16} color={DF_COLORS.accent} />
                 <TextInput
                   value={itemSearch}
-                  onChangeText={setItemSearch}
-                  placeholder="Buscar producto por nombre o codigo..."
+                  onChangeText={(txt) => {
+                    const clean = normalizeBarcodeInput(txt);
+                    setItemSearch(clean);
+                    handlePurchaseScanChange(clean);
+                  }}
+                  onSubmitEditing={() => {
+                    resetPurchaseScanBurst();
+                    const clean = normalizeBarcodeInput(itemSearch);
+                    const match = findProductByScan(products, clean, { includeInactive: true });
+                    if (match) {
+                      handleSelectProduct(match);
+                      setItemSearch(clean);
+                    }
+                  }}
+                  blurOnSubmit={false}
+                  returnKeyType="search"
+                  placeholder="Escanea codigo de barras o busca producto..."
                   placeholderTextColor={DF_COLORS.inkMuted}
                   style={styles.miniSearchInput}
                 />
+                {itemSearch ? (
+                  <Pressable
+                    onPress={() => {
+                      resetPurchaseScanBurst();
+                      setItemSearch('');
+                    }}
+                  >
+                    <MaterialCommunityIcons name="close" size={15} color={DF_COLORS.inkMuted} />
+                  </Pressable>
+                ) : null}
               </View>
               <View style={styles.pickerList}>
                 {filteredProducts.map((p) => {

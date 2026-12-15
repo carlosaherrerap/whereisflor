@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -28,51 +28,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, storeConfig, logout } = useAuth();
   const location = useLocation();
   const [health, setHealth] = useState<{ apiOk: boolean; dbOk: boolean }>({
-    apiOk: true,
+    apiOk: typeof navigator !== 'undefined' ? navigator.onLine : true,
     dbOk: true,
   });
   const [dismissedBannerCount, setDismissedBannerCount] = useState<number>(0);
 
-  // Monitor cada 1s del servidor local y base de datos PostgreSQL.
-  useEffect(() => {
-    let active = true;
-    let currentController: AbortController | null = null;
-
-    const checkHealth = async () => {
-      currentController?.abort();
-      currentController = new AbortController();
-      try {
-        const res = await fetch('/api/health', {
-          credentials: 'include',
-          signal: currentController.signal,
-        });
-        if (!active) return;
-        if (!res.ok) {
-          const data = (await res.json().catch(() => null)) as HealthDto | null;
-          setHealth({ apiOk: true, dbOk: Boolean(data?.dbConnected) });
-          return;
-        }
-        const data = (await res.json()) as HealthDto;
-        if (active) {
-          setHealth({ apiOk: true, dbOk: Boolean(data.dbConnected) });
-        }
-      } catch (err) {
-        if ((err as Error).name === 'AbortError' || !active) return;
-        setHealth({ apiOk: false, dbOk: false });
-      }
-    };
-
-    void checkHealth();
-    const intervalId = window.setInterval(() => {
-      void checkHealth();
-    }, 1000);
-
-    return () => {
-      active = false;
-      currentController?.abort();
-      window.clearInterval(intervalId);
-    };
+  const checkHealthOnce = useCallback(async () => {
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!online) {
+      setHealth({ apiOk: false, dbOk: false });
+      return;
+    }
+    try {
+      const res = await fetch('/api/health', { credentials: 'include' });
+      const data = (await res.json().catch(() => null)) as HealthDto | null;
+      setHealth({
+        apiOk: true,
+        dbOk: Boolean(data?.dbConnected ?? res.ok),
+      });
+    } catch {
+      setHealth({ apiOk: typeof navigator !== 'undefined' ? navigator.onLine : false, dbOk: false });
+    }
   }, []);
+
+  // Deteccion interna del navegador (online/offline) sin sondeo continuo cada 1s.
+  useEffect(() => {
+    void checkHealthOnce();
+
+    const handleOnline = () => {
+      setHealth((prev) => ({ ...prev, apiOk: true }));
+      void checkHealthOnce();
+    };
+    const handleOffline = () => {
+      setHealth({ apiOk: false, dbOk: false });
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [checkHealthOnce]);
 
   const notificationsQuery = useQuery({
     queryKey: ['notifications-live'],
@@ -166,10 +163,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Estado red, BD, campana de avisos, badge de caja actual y usuario */}
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-bold"
+            <button
+              type="button"
+              onClick={() => void checkHealthOnce()}
+              className="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition-colors duration-150 ease-linear hover:bg-[#F5EFE6]"
               style={{ backgroundColor: '#FFFDF9', borderColor: '#E5DAC8' }}
-              title="Estado en tiempo real cada 1 segundo"
+              title="Estado interno de red y conexion al servidor (clic para comprobar)"
             >
               <span
                 className="flex items-center gap-1"
@@ -186,7 +185,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Database className="h-3.5 w-3.5" />
                 <span>BD</span>
               </span>
-            </div>
+            </button>
 
             <NotificationsBell notifications={notifications} totalCount={totalNotifications} />
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { DF_COLORS, DF_FONTS } from '../theme';
 import {
@@ -8,7 +8,9 @@ import {
   type AuthSession,
   type InventoryAlertItem,
   type PaymentMethod,
+  type ProductItem,
   type SaleRecord,
+  type ScannerConfig,
   type StoreConfigItem,
 } from '../types';
 import {
@@ -19,12 +21,17 @@ import {
   updateStoreConfigApi,
 } from '../lib/api';
 import { formatPen } from '../lib/uuid';
+import { findProductByScan, normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 import { shareThermalTicketPdf } from '../lib/ticketPdf';
 import { ReceiptModal } from '../components/ReceiptModal';
 
 interface SalesAndAlertsScreenProps {
   session: AuthSession;
   storeConfig: StoreConfigItem | null;
+  products: ProductItem[];
+  scannerConfig: ScannerConfig;
+  onScannerConfigChange: (config: ScannerConfig) => void;
   onStoreConfigUpdated: (config: StoreConfigItem) => void;
   onAlertsMutated: () => void;
   onSessionExpired: () => void;
@@ -33,6 +40,9 @@ interface SalesAndAlertsScreenProps {
 export function SalesAndAlertsScreen({
   session,
   storeConfig,
+  products,
+  scannerConfig,
+  onScannerConfigChange,
   onStoreConfigUpdated,
   onAlertsMutated,
   onSessionExpired,
@@ -45,6 +55,34 @@ export function SalesAndAlertsScreen({
   const [selectedSale, setSelectedSale] = useState<SaleRecord | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<number, string>>({});
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [scannerTestValue, setScannerTestValue] = useState('');
+  const [scannerTestResult, setScannerTestResult] = useState<{
+    code: string;
+    productName: string | null;
+    via: 'enter' | 'auto';
+  } | null>(null);
+
+  const runScannerTest = useCallback(
+    (rawCode: string, via: 'enter' | 'auto') => {
+      const code = normalizeBarcodeInput(rawCode);
+      if (!code) return;
+      const match = findProductByScan(products, code, { includeInactive: true });
+      setScannerTestResult({
+        code,
+        productName: match ? `${match.nombre} (${match.codigoInterno})` : null,
+        via,
+      });
+      setScannerTestValue('');
+    },
+    [products],
+  );
+
+  const { handleTextChange: handleScannerTestChange, resetBurst: resetScannerTestBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      allowSlowInput: true,
+      onAutoScan: (code) => runScannerTest(code, 'auto'),
+    });
 
   // Configuracion tienda (solo Admin)
   const [nombreComercial, setNombreComercial] = useState(
@@ -284,6 +322,179 @@ export function SalesAndAlertsScreen({
             </View>
           ))
         )}
+      </View>
+
+      {/* Configuracion de Lector de Barras (POS-D PRO DESK - Todos los turnos) */}
+      <View style={styles.sectionSurface}>
+        <View style={styles.configHeader}>
+          <MaterialCommunityIcons name="barcode-scan" size={18} color={DF_COLORS.accent} />
+          <Text style={styles.sectionTitle}>
+            Configuracion de Lector de Barras (POS-D PRO DESK)
+          </Text>
+        </View>
+        <Text style={styles.subtitle}>
+          Configura como trabaja el lector USB conectado a esta tablet en Caja POS, Catalogo, Compras y Perdidas.
+        </Text>
+
+        <View style={styles.scannerModeRow}>
+          <Pressable
+            onPress={() =>
+              onScannerConfigChange({
+                ...scannerConfig,
+                triggerMode: 'enter',
+              })
+            }
+            style={[
+              styles.scannerModeCard,
+              scannerConfig.triggerMode === 'enter' && styles.scannerModeCardActive,
+            ]}
+          >
+            <View style={styles.scannerModeHeader}>
+              <MaterialCommunityIcons
+                name="keyboard-return"
+                size={17}
+                color={
+                  scannerConfig.triggerMode === 'enter' ? DF_COLORS.accent : DF_COLORS.inkMuted
+                }
+              />
+              <Text
+                style={[
+                  styles.scannerModeTitle,
+                  scannerConfig.triggerMode === 'enter' && { color: DF_COLORS.accent },
+                ]}
+              >
+                Escaneo + Enter
+              </Text>
+            </View>
+            <Text style={styles.scannerModeDesc}>
+              El lector envia Enter automaticamente al finalizar cada codigo (modo estandar POS-D).
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() =>
+              onScannerConfigChange({
+                ...scannerConfig,
+                triggerMode: 'auto',
+              })
+            }
+            style={[
+              styles.scannerModeCard,
+              scannerConfig.triggerMode === 'auto' && styles.scannerModeCardActive,
+            ]}
+          >
+            <View style={styles.scannerModeHeader}>
+              <MaterialCommunityIcons
+                name="flash-outline"
+                size={17}
+                color={
+                  scannerConfig.triggerMode === 'auto' ? DF_COLORS.accent : DF_COLORS.inkMuted
+                }
+              />
+              <Text
+                style={[
+                  styles.scannerModeTitle,
+                  scannerConfig.triggerMode === 'auto' && { color: DF_COLORS.accent },
+                ]}
+              >
+                Solo Escaneo (automatico)
+              </Text>
+            </View>
+            <Text style={styles.scannerModeDesc}>
+              Procesa el codigo apenas termina la lectura del lector sin esperar tecla Enter.
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.scannerSwitchList}>
+          <View style={styles.scannerSwitchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.scannerSwitchTitle}>Foco continuo manos libres en Caja POS</Text>
+              <Text style={styles.scannerSwitchSub}>
+                Mantiene el buscador listo para escanear producto tras producto sin tocar la pantalla.
+              </Text>
+            </View>
+            <Switch
+              value={scannerConfig.continuousFocus}
+              onValueChange={(val) =>
+                onScannerConfigChange({ ...scannerConfig, continuousFocus: val })
+              }
+              trackColor={{ false: DF_COLORS.borderStrong, true: DF_COLORS.accentTint }}
+              thumbColor={scannerConfig.continuousFocus ? DF_COLORS.accent : DF_COLORS.surface}
+            />
+          </View>
+
+          <View style={styles.scannerSwitchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.scannerSwitchTitle}>Ocultar teclado tactil al usar lector USB</Text>
+              <Text style={styles.scannerSwitchSub}>
+                Evita que el teclado Android cubra la Caja POS (puedes abrirlo con el boton Teclado).
+              </Text>
+            </View>
+            <Switch
+              value={scannerConfig.hideSoftKeyboard}
+              onValueChange={(val) =>
+                onScannerConfigChange({ ...scannerConfig, hideSoftKeyboard: val })
+              }
+              trackColor={{ false: DF_COLORS.borderStrong, true: DF_COLORS.accentTint }}
+              thumbColor={scannerConfig.hideSoftKeyboard ? DF_COLORS.accent : DF_COLORS.surface}
+            />
+          </View>
+        </View>
+
+        <View style={styles.scannerTestBox}>
+          <Text style={styles.label}>Probar lector POS-D PRO DESK aqui (toca el cuadro y escanea)</Text>
+          <View style={styles.scannerTestRow}>
+            <TextInput
+              value={scannerTestValue}
+              onChangeText={(txt) => {
+                setScannerTestValue(txt);
+                handleScannerTestChange(txt);
+              }}
+              onSubmitEditing={() => {
+                resetScannerTestBurst();
+                runScannerTest(scannerTestValue, 'enter');
+              }}
+              returnKeyType="done"
+              blurOnSubmit={false}
+              showSoftInputOnFocus={!scannerConfig.hideSoftKeyboard}
+              placeholder="Escanea cualquier codigo de barras para verificar lectura..."
+              placeholderTextColor={DF_COLORS.inkMuted}
+              style={[styles.input, { flex: 1 }]}
+            />
+            {scannerTestValue ? (
+              <Pressable
+                onPress={() => {
+                  resetScannerTestBurst();
+                  setScannerTestValue('');
+                }}
+                style={styles.scannerClearBtn}
+              >
+                <Text style={styles.scannerClearText}>Limpiar</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {scannerTestResult ? (
+            <View style={styles.scannerTestResult}>
+              <Text style={styles.scannerTestCode}>
+                Leido ({scannerTestResult.via === 'auto' ? 'Solo Escaneo' : 'Escaneo + Enter'}):{' '}
+                {scannerTestResult.code}
+              </Text>
+              <Text
+                style={[
+                  styles.scannerTestMatch,
+                  {
+                    color: scannerTestResult.productName ? DF_COLORS.sage : DF_COLORS.accent,
+                  },
+                ]}
+              >
+                {scannerTestResult.productName
+                  ? `Coincide con catalogo: ${scannerTestResult.productName}`
+                  : 'Lectura correcta. Este codigo aun no esta asignado a un producto.'}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       </View>
 
       {/* Parametros Institucionales (solo Admin) */}
@@ -606,5 +817,106 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: DF_FONTS.extraBold,
     color: DF_COLORS.white,
+  },
+  scannerModeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  scannerModeCard: {
+    flex: 1,
+    backgroundColor: DF_COLORS.paper,
+    borderWidth: 1,
+    borderColor: DF_COLORS.borderStrong,
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  scannerModeCardActive: {
+    backgroundColor: DF_COLORS.accentTint,
+    borderColor: DF_COLORS.accent,
+  },
+  scannerModeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  scannerModeTitle: {
+    fontSize: 14,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.ink,
+  },
+  scannerModeDesc: {
+    fontSize: 11,
+    fontFamily: DF_FONTS.regular,
+    color: DF_COLORS.inkMuted,
+  },
+  scannerSwitchList: {
+    gap: 8,
+  },
+  scannerSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: DF_COLORS.paper,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: DF_COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  scannerSwitchTitle: {
+    fontSize: 13,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.ink,
+  },
+  scannerSwitchSub: {
+    fontSize: 11,
+    fontFamily: DF_FONTS.regular,
+    color: DF_COLORS.inkMuted,
+  },
+  scannerTestBox: {
+    backgroundColor: DF_COLORS.paper,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: DF_COLORS.border,
+    padding: 12,
+    gap: 8,
+  },
+  scannerTestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  scannerClearBtn: {
+    backgroundColor: DF_COLORS.surface,
+    borderWidth: 1,
+    borderColor: DF_COLORS.borderStrong,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  scannerClearText: {
+    fontSize: 12,
+    fontFamily: DF_FONTS.bold,
+    color: DF_COLORS.ink,
+  },
+  scannerTestResult: {
+    backgroundColor: DF_COLORS.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: DF_COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  scannerTestCode: {
+    fontSize: 12,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.ink,
+  },
+  scannerTestMatch: {
+    fontSize: 12,
+    fontFamily: DF_FONTS.bold,
   },
 });

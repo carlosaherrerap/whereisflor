@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { DF_COLORS, DF_FONTS } from '../theme';
-import type { AuthSession, CategoryItem, ProductItem, UnitItem } from '../types';
+import type { AuthSession, CategoryItem, ProductItem, ScannerConfig, UnitItem } from '../types';
 import {
   createProductApi,
   type LocalImageFile,
@@ -11,6 +11,8 @@ import {
   updateProductApi,
   uploadProductImagesApi,
 } from '../lib/api';
+import { normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 
 interface ProductFormModalProps {
   session: AuthSession;
@@ -19,6 +21,8 @@ interface ProductFormModalProps {
   categories: CategoryItem[];
   units: UnitItem[];
   canEditCost: boolean;
+  initialBarcode?: string | null;
+  scannerConfig?: ScannerConfig;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -36,9 +40,13 @@ export function ProductFormModal({
   categories,
   units,
   canEditCost,
+  initialBarcode,
+  scannerConfig,
   onClose,
   onSaved,
 }: ProductFormModalProps) {
+  const barcodeRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const [barcodeReadFeedback, setBarcodeReadFeedback] = useState<string | null>(null);
   const [codigoInterno, setCodigoInterno] = useState('');
   const [codigoBarras, setCodigoBarras] = useState('');
   const [nombre, setNombre] = useState('');
@@ -86,9 +94,12 @@ export function ProductFormModal({
       setTipoAfectacionIgv(
         (product.tipoAfectacionIgv as 'GRAVADO_18' | 'EXONERADO' | 'INAFECTO') || 'GRAVADO_18',
       );
+      setBarcodeReadFeedback(null);
     } else {
       setCodigoInterno('');
-      setCodigoBarras('');
+      const seededBarcode = initialBarcode ? normalizeBarcodeInput(initialBarcode) : '';
+      setCodigoBarras(seededBarcode);
+      setBarcodeReadFeedback(seededBarcode ? `Codigo listo: ${seededBarcode}` : null);
       setNombre('');
       setPresentacion('');
       setContenidoNeto('');
@@ -105,7 +116,17 @@ export function ProductFormModal({
       setStockMinimo('5');
       setTipoAfectacionIgv('GRAVADO_18');
     }
-  }, [visible, product, categories, units]);
+  }, [visible, product, categories, units, initialBarcode]);
+
+  const { handleTextChange: handleBarcodeAutoChange, resetBurst: resetBarcodeBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig?.triggerMode ?? 'enter',
+      allowSlowInput: true,
+      onAutoScan: (code) => {
+        setCodigoBarras(code);
+        setBarcodeReadFeedback(`Lectura automatica detectada: ${code}`);
+      },
+    });
 
   const handleSelectUnit = (unit: UnitItem) => {
     setUnidadStockId(unit.id);
@@ -295,14 +316,35 @@ export function ProductFormModal({
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Codigo de Barras (opcional)</Text>
+                <Text style={styles.fieldLabel}>Codigo de Barras (opcional · escanear)</Text>
                 <TextInput
+                  ref={barcodeRef}
                   value={codigoBarras}
-                  onChangeText={setCodigoBarras}
-                  placeholder="Opcional"
+                  onChangeText={(txt) => {
+                    const clean = normalizeBarcodeInput(txt);
+                    setCodigoBarras(clean);
+                    setBarcodeReadFeedback(null);
+                    handleBarcodeAutoChange(clean);
+                  }}
+                  onSubmitEditing={() => {
+                    resetBarcodeBurst();
+                    const clean = normalizeBarcodeInput(codigoBarras);
+                    setCodigoBarras(clean);
+                    if (clean) {
+                      setBarcodeReadFeedback(`Codigo escaneado (+Enter): ${clean}`);
+                    }
+                  }}
+                  returnKeyType="next"
+                  blurOnSubmit
+                  placeholder="Escanea con lector o escribe"
                   placeholderTextColor={DF_COLORS.inkMuted}
                   style={styles.input}
                 />
+                {barcodeReadFeedback ? (
+                  <Text style={{ fontSize: 10, fontFamily: DF_FONTS.bold, color: DF_COLORS.sage, marginTop: 3 }}>
+                    {barcodeReadFeedback}
+                  </Text>
+                ) : null}
               </View>
             </View>
 

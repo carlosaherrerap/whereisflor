@@ -24,13 +24,22 @@ export async function buildApp() {
     logger: env.NODE_ENV !== 'test',
   });
 
+  const imgSrcDirectives = ["'self'", 'data:', 'blob:'];
+  if (env.R2_PUBLIC_URL) {
+    try {
+      imgSrcDirectives.push(new URL(env.R2_PUBLIC_URL).origin);
+    } catch {
+      // Ignorar URL publica invalida en R2_PUBLIC_URL.
+    }
+  }
+
   await app.register(helmet, {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
+        imgSrc: imgSrcDirectives,
         fontSrc: ["'self'", 'data:'],
         connectSrc: ["'self'"],
         upgradeInsecureRequests: null,

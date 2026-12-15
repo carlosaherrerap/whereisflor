@@ -5,6 +5,7 @@ import { productInputSchema } from '@donde-flor/shared';
 import type { CategoryDto, ProductDto, UnitDto } from '../types';
 import { MatteFloatingInput } from './MatteFloatingInput';
 import { apiRequest, ApiError } from '../lib/api';
+import { normalizeBarcodeInput, useBarcodeAutoScan, useScannerConfig } from '../lib/scanner-config';
 
 interface ProductFormDialogProps {
   open: boolean;
@@ -12,6 +13,7 @@ interface ProductFormDialogProps {
   categories: CategoryDto[];
   units: UnitDto[];
   canEditCost: boolean;
+  initialBarcode?: string | null;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -22,9 +24,12 @@ export function ProductFormDialog({
   categories,
   units,
   canEditCost,
+  initialBarcode,
   onClose,
   onSaved,
 }: ProductFormDialogProps) {
+  const [scannerConfig] = useScannerConfig();
+  const [barcodeFeedback, setBarcodeFeedback] = useState<string | null>(null);
   const [codigoInterno, setCodigoInterno] = useState('');
   const [codigoBarras, setCodigoBarras] = useState('');
   const [nombre, setNombre] = useState('');
@@ -72,9 +77,12 @@ export function ProductFormDialog({
       setTipoAfectacionIgv(
         (product.tipoAfectacionIgv as 'GRAVADO_18' | 'EXONERADO' | 'INAFECTO') || 'GRAVADO_18',
       );
+      setBarcodeFeedback(null);
     } else {
       setCodigoInterno('');
-      setCodigoBarras('');
+      const seeded = initialBarcode ? normalizeBarcodeInput(initialBarcode) : '';
+      setCodigoBarras(seeded);
+      setBarcodeFeedback(seeded ? `Codigo listo: ${seeded}` : null);
       setNombre('');
       setPresentacion('');
       setContenidoNeto('');
@@ -92,7 +100,17 @@ export function ProductFormDialog({
       setStockPendienteAprobacion('0');
       setTipoAfectacionIgv('GRAVADO_18');
     }
-  }, [open, product, categories, units]);
+  }, [open, product, categories, units, initialBarcode]);
+
+  const { handleTextChange: handleBarcodeAutoChange, resetBurst: resetBarcodeBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      allowSlowInput: true,
+      onAutoScan: (code) => {
+        setCodigoBarras(code);
+        setBarcodeFeedback(`Lectura automatica detectada: ${code}`);
+      },
+    });
 
   const handleUnitChange = (newUnitId: number) => {
     setUnidadStockId(newUnitId);
@@ -250,9 +268,26 @@ export function ProductFormDialog({
                 onChange={setVariante}
               />
               <MatteFloatingInput
-                label="Codigo de Barras (opcional)"
+                label="Codigo de Barras (opcional · escanear)"
                 value={codigoBarras}
-                onChange={setCodigoBarras}
+                onChange={(val) => {
+                  const clean = normalizeBarcodeInput(val);
+                  setCodigoBarras(clean);
+                  setBarcodeFeedback(null);
+                  handleBarcodeAutoChange(clean);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    resetBarcodeBurst();
+                    const clean = normalizeBarcodeInput(codigoBarras);
+                    setCodigoBarras(clean);
+                    if (clean) {
+                      setBarcodeFeedback(`Codigo escaneado (+Enter): ${clean}`);
+                    }
+                  }
+                }}
+                helperText={barcodeFeedback ?? undefined}
               />
             </div>
 

@@ -13,6 +13,7 @@ import {
   Legend,
 } from 'recharts';
 import {
+  Barcode,
   TrendingUp,
   ShoppingBag,
   Truck,
@@ -32,11 +33,18 @@ import {
 } from '@donde-flor/shared';
 import { apiRequest, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+import {
+  findProductByScan,
+  normalizeBarcodeInput,
+  useBarcodeAutoScan,
+  useScannerConfig,
+} from '../lib/scanner-config';
 import type { AnalyticsDashboardDto, ProductDto, StockLossDto } from '../types';
 
 export function AnalyticsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [scannerConfig] = useScannerConfig();
   const isAdmin = canViewAnalytics(user?.role ?? '');
 
   const [days, setDays] = useState<number>(14);
@@ -66,6 +74,19 @@ export function AnalyticsPage() {
     queryKey: ['products', 'losses'],
     queryFn: () => apiRequest<{ products: ProductDto[] }>('/api/products'),
   });
+
+  const { handleTextChange: handleLossScanChange, resetBurst: resetLossScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        const list = productsQuery.data?.products ?? [];
+        const match = findProductByScan(list, code, { includeInactive: true });
+        if (match) {
+          setLossProductId(String(match.id));
+          setProductSearch(match.nombre);
+        }
+      },
+    });
 
   const createLossMutation = useMutation({
     mutationFn: () =>
@@ -480,18 +501,41 @@ export function AnalyticsPage() {
                 className="flex items-center gap-2 rounded-xl border-2 px-3 py-2 focus-within:border-[#FF714E]"
                 style={{ backgroundColor: '#FAF4EB', borderColor: '#DFD4C2' }}
               >
-                <Search className="h-4 w-4 shrink-0 text-[#FF714E]" />
+                <Barcode className="h-4 w-4 shrink-0 text-[#FF714E]" />
                 <input
                   type="text"
                   value={productSearch}
-                  onChange={(e) => setProductSearch(e.target.value)}
-                  placeholder="Buscar por nombre, codigo interno o barras..."
+                  onChange={(e) => {
+                    const clean = normalizeBarcodeInput(e.target.value);
+                    setProductSearch(clean);
+                    handleLossScanChange(clean);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      resetLossScanBurst();
+                      const clean = normalizeBarcodeInput(productSearch);
+                      const match = findProductByScan(
+                        productsQuery.data?.products ?? [],
+                        clean,
+                        { includeInactive: true },
+                      );
+                      if (match) {
+                        setLossProductId(String(match.id));
+                        setProductSearch(match.nombre);
+                      }
+                    }
+                  }}
+                  placeholder="Escanea codigo de barras o busca nombre / p00001..."
                   className="w-full bg-transparent text-sm font-semibold text-[#362D29] placeholder:text-[#8E8479] focus:outline-none"
                 />
                 {productSearch && (
                   <button
                     type="button"
-                    onClick={() => setProductSearch('')}
+                    onClick={() => {
+                      resetLossScanBurst();
+                      setProductSearch('');
+                    }}
                     className="rounded-md p-0.5 text-[#7A7066] hover:bg-[#EAE1D3] cursor-pointer"
                     aria-label="Limpiar busqueda de producto"
                   >
@@ -640,7 +684,13 @@ export function AnalyticsPage() {
               <input
                 type="text"
                 value={historySearch}
-                onChange={(e) => setHistorySearch(e.target.value)}
+                onChange={(e) => setHistorySearch(normalizeBarcodeInput(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setHistorySearch((prev) => normalizeBarcodeInput(prev));
+                  }
+                }}
                 placeholder="Buscar producto, motivo o usuario..."
                 className="w-full bg-transparent text-xs font-semibold text-[#362D29] placeholder:text-[#8E8479] focus:outline-none"
               />

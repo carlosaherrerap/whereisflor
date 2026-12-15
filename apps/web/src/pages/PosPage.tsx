@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import {
+  Barcode,
   Search,
   Plus,
   Minus,
@@ -25,10 +26,13 @@ import {
   CreditCard,
   User,
   CheckCircle2,
+  X,
 } from 'lucide-react';
 import {
   calcChange,
   calcLineSubtotal,
+  canManageCatalog,
+  canViewCostAndMargin,
   formatPen,
   formatQty,
   PAYMENT_METHOD_LABELS,
@@ -38,6 +42,12 @@ import {
 import { apiRequest, ApiError } from '../lib/api';
 import { generateUuidV4 } from '../lib/uuid';
 import { useAuth } from '../lib/auth-context';
+import {
+  findProductByScan,
+  normalizeBarcodeInput,
+  useBarcodeAutoScan,
+  useScannerConfig,
+} from '../lib/scanner-config';
 import type {
   CategoryDto,
   ProductDto,
@@ -45,10 +55,12 @@ import type {
   SaleDto,
   StockShortageItem,
   StoreConfigDto,
+  UnitDto,
 } from '../types';
 import { BulkAddDialog } from '../components/BulkAddDialog';
 import { ReceiptDialog } from '../components/ReceiptDialog';
 import { ProductInfoModal } from '../components/ProductInfoModal';
+import { ProductFormDialog } from '../components/ProductFormDialog';
 
 interface CartItem {
   key: string;
@@ -68,6 +80,7 @@ interface CartItem {
 
 interface BootstrapResponse {
   categories: CategoryDto[];
+  units?: UnitDto[];
   promotions: PromotionDto[];
   storeConfig: StoreConfigDto | null;
 }
@@ -92,10 +105,16 @@ function getPaymentIcon(method: PaymentMethod) {
 export function PosPage() {
   const { user, storeConfig } = useAuth();
   const queryClient = useQueryClient();
+  const [scannerConfig, setScannerConfig] = useScannerConfig();
 
   const activeTerminal = user?.terminalPrefijo ?? 'PC1';
+  const canCreateFromScan = user ? canManageCatalog(user.role) : false;
+  const canEditCost = user ? canViewCostAndMargin(user.role) : false;
 
   const [search, setSearch] = useState('');
+  const [notFoundBarcode, setNotFoundBarcode] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [createBarcodeDraft, setCreateBarcodeDraft] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<number | 'ALL' | 'COMBOS'>('ALL');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [clienteNombre, setClienteNombre] = useState('');
@@ -110,6 +129,13 @@ export function PosPage() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const cashInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refocusScanner = useCallback(() => {
+    if (!scannerConfig.continuousFocus) return;
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 50);
+  }, [scannerConfig.continuousFocus]);
 
   const { data: bootstrap } = useQuery({
     queryKey: ['catalog-bootstrap'],
@@ -347,22 +373,49 @@ export function PosPage() {
     saleMutation.mutate(confirmarBajoAlerta);
   };
 
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && search.trim()) {
-      const exact = products.find(
-        (p) =>
-          p.codigoInterno.toLowerCase() === search.trim().toLowerCase() ||
-          (p.codigoBarras && p.codigoBarras.toLowerCase() === search.trim().toLowerCase()),
-      );
+  const processBarcodeScan = useCallback(
+    (rawTerm: string, source: 'enter' | 'auto', isRapidBurst: boolean) => {
+      const term = normalizeBarcodeInput(rawTerm);
+      if (!term) return;
+
+      const exact = findProductByScan(products, term);
       if (exact) {
-        e.preventDefault();
+        setNotFoundBarcode(null);
+        setSearch('');
         if (exact.permiteDecimal) {
           setBulkProduct(exact);
+          setScanNotice(`Producto a granel listo: ${exact.nombre}`);
         } else {
           addProductToCart(exact, 1);
+          setScanNotice(`+1 ${exact.nombre} (${exact.codigoBarras || exact.codigoInterno})`);
+          refocusScanner();
         }
-        setSearch('');
+        return;
       }
+
+      if (source === 'enter' || isRapidBurst || /^\d{4,}$/.test(term)) {
+        setScanNotice(null);
+        setNotFoundBarcode(term);
+        setSearch('');
+        refocusScanner();
+      }
+    },
+    [products, refocusScanner],
+  );
+
+  const { handleTextChange: handleScannerChange, resetBurst: resetScannerBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code, meta) => {
+        processBarcodeScan(code, 'auto', meta.isRapidBurst);
+      },
+    });
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && search.trim()) {
+      e.preventDefault();
+      resetScannerBurst();
+      processBarcodeScan(search, 'enter', false);
     }
   };
 
@@ -435,31 +488,67 @@ export function PosPage() {
 
       {/* Columna 2: Buscador llamativo, Combos y Grilla de Productos */}
       <section className="min-w-0 flex-1 space-y-3">
-        {/* Buscador principal */}
+        {/* Buscador principal sincronizado con POS-D PRO DESK */}
         <div>
           <div
-            className="flex items-center gap-3 rounded-2xl border-2 px-4 py-2.5 transition-colors duration-150 ease-linear focus-within:border-[#FF714E]"
+            className="flex items-center gap-2.5 rounded-2xl border-2 px-4 py-2.5 transition-colors duration-150 ease-linear focus-within:border-[#FF714E]"
             style={{ backgroundColor: '#FFFDF9', borderColor: '#E2D7C5' }}
           >
-            <Search className="h-5 w-5 shrink-0 text-[#FF714E]" />
+            <Barcode className="h-5 w-5 shrink-0 text-[#FF714E]" />
             <input
               ref={searchInputRef}
               type="text"
+              autoFocus={scannerConfig.continuousFocus}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[\r\n]+/g, '');
+                setSearch(cleaned);
+                if (notFoundBarcode && cleaned.length > 0) setNotFoundBarcode(null);
+                handleScannerChange(cleaned);
+              }}
               onKeyDown={handleSearchKeyDown}
-              placeholder="Buscar nombre, p00001, codigo de barras o presentacion..."
+              placeholder="Escanea codigo de barras o busca nombre, p00001..."
               className="w-full bg-transparent text-base font-semibold text-[#362D29] placeholder:text-[#8E8479] focus:outline-none"
             />
             {search && (
               <button
                 type="button"
-                onClick={() => setSearch('')}
+                onClick={() => {
+                  resetScannerBurst();
+                  setSearch('');
+                  refocusScanner();
+                }}
                 className="rounded-lg bg-[#F1EDE4] px-2 py-0.5 text-xs font-bold text-[#6B625B] cursor-pointer"
               >
                 Limpiar
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const nextFocus = !scannerConfig.continuousFocus;
+                setScannerConfig({ ...scannerConfig, continuousFocus: nextFocus });
+                if (nextFocus) {
+                  window.setTimeout(() => searchInputRef.current?.focus(), 40);
+                }
+              }}
+              className="flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-extrabold cursor-pointer transition-colors duration-150 ease-linear"
+              style={{
+                backgroundColor: scannerConfig.continuousFocus ? 'var(--df-accent)' : '#F5EFE6',
+                borderColor: scannerConfig.continuousFocus ? 'var(--df-accent)' : '#DDD3C3',
+                color: scannerConfig.continuousFocus ? '#FFFFFF' : '#362D29',
+              }}
+              title="Alternar foco automatico manos libres para lector de barras"
+            >
+              <Barcode className="h-3.5 w-3.5" />
+              <span>
+                {scannerConfig.continuousFocus
+                  ? scannerConfig.triggerMode === 'auto'
+                    ? 'Auto listo'
+                    : 'Escaner listo'
+                  : 'Manual'}
+              </span>
+            </button>
             <span
               className="shrink-0 rounded-lg border px-2 py-0.5 text-xs font-extrabold text-[#6B625B]"
               style={{ backgroundColor: '#F5EFE6', borderColor: '#DDD3C3' }}
@@ -467,8 +556,69 @@ export function PosPage() {
               F2
             </span>
           </div>
+
+          {notFoundBarcode && (
+            <div
+              className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--df-accent-soft)',
+                borderColor: '#F2B8A6',
+                color: '#362D29',
+              }}
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[#FF714E]" />
+                <span>
+                  Codigo no encontrado: <strong className="font-extrabold">{notFoundBarcode}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {canCreateFromScan ? (
+                  <button
+                    type="button"
+                    onClick={() => setCreateBarcodeDraft(notFoundBarcode)}
+                    className="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-extrabold text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--df-accent)' }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Crear producto con este codigo
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setNotFoundBarcode(null)}
+                  className="rounded-md p-1 text-[#6B625B] hover:bg-[#EFE7DA] cursor-pointer"
+                  aria-label="Cerrar aviso"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {scanNotice && !notFoundBarcode && (
+            <div
+              className="mt-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs font-bold"
+              style={{ backgroundColor: 'var(--df-sage-tint)', color: '#285C43' }}
+            >
+              <div className="flex items-center gap-1.5 truncate">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{scanNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScanNotice(null)}
+                className="rounded-md p-0.5 text-[#285C43] cursor-pointer"
+                aria-label="Cerrar confirmacion de escaneo"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           <p className="mt-1 px-1 text-[11px] font-semibold text-[#7A7066]">
-            Atajos: F2 buscar · F4 efectivo · Click en +1 o Pesar para sumar al ticket · Boton i para ver fotos y detalle
+            Atajos: F2 buscar · F4 efectivo · Modo lector actual:{' '}
+            {scannerConfig.triggerMode === 'auto' ? 'Solo Escaneo (automatico)' : 'Escaneo + Enter'}
           </p>
         </div>
 
@@ -959,17 +1109,26 @@ export function PosPage() {
       <BulkAddDialog
         product={bulkProduct}
         open={Boolean(bulkProduct)}
-        onClose={() => setBulkProduct(null)}
+        onClose={() => {
+          setBulkProduct(null);
+          refocusScanner();
+        }}
         onConfirm={(prod, qty) => {
           addProductToCart(prod, qty);
           setBulkProduct(null);
+          refocusScanner();
         }}
       />
 
       <ProductInfoModal
         product={infoProduct}
         open={Boolean(infoProduct)}
-        onOpenChange={(open) => (!open ? setInfoProduct(null) : undefined)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setInfoProduct(null);
+            refocusScanner();
+          }
+        }}
         onProductUpdated={handleProductUpdatedFromModal}
       />
 
@@ -977,8 +1136,33 @@ export function PosPage() {
         sale={completedSale}
         storeConfig={bootstrap?.storeConfig ?? storeConfig}
         open={Boolean(completedSale)}
-        onClose={() => setCompletedSale(null)}
+        onClose={() => {
+          setCompletedSale(null);
+          refocusScanner();
+        }}
       />
+
+      {canCreateFromScan ? (
+        <ProductFormDialog
+          open={Boolean(createBarcodeDraft)}
+          product={null}
+          categories={categories}
+          units={bootstrap?.units ?? []}
+          canEditCost={canEditCost}
+          initialBarcode={createBarcodeDraft}
+          onClose={() => {
+            setCreateBarcodeDraft(null);
+            refocusScanner();
+          }}
+          onSaved={() => {
+            setNotFoundBarcode(null);
+            setCreateBarcodeDraft(null);
+            void queryClient.invalidateQueries({ queryKey: ['products'] });
+            void queryClient.invalidateQueries({ queryKey: ['catalog-products'] });
+            refocusScanner();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

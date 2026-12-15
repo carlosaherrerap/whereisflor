@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { env } from '../config/env';
+import {
+  deleteObjectFromR2,
+  extractR2KeyFromPublicUrl,
+  isR2Configured,
+  uploadObjectToR2,
+} from './r2';
 
 const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -40,6 +46,31 @@ export function saveProductImageBuffer(productId: number, buffer: Buffer, ext: s
   const fullPath = path.join(dir, safeName);
   fs.writeFileSync(fullPath, buffer);
   return `/uploads/products/${safeName}`;
+}
+
+/**
+ * Guarda imagen de producto en Cloudflare R2 cuando esta configurado, o en disco local.
+ */
+export async function saveProductImage(
+  productId: number,
+  buffer: Buffer,
+  ext: string,
+  mimeType: string,
+): Promise<string> {
+  if (isR2Configured()) {
+    const key = `products/prod-${productId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    return uploadObjectToR2(key, buffer, mimeType);
+  }
+  return saveProductImageBuffer(productId, buffer, ext);
+}
+
+export async function deleteUploadedProductImage(url: string): Promise<void> {
+  const r2Key = extractR2KeyFromPublicUrl(url);
+  if (r2Key) {
+    await deleteObjectFromR2(r2Key);
+    return;
+  }
+  deleteUploadedFileByUrl(url);
 }
 
 export function deleteUploadedFileByUrl(url: string): void {

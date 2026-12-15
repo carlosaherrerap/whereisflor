@@ -40,6 +40,16 @@ const envSchema = z.object({
   CORS_ALLOWED_ORIGINS: z.string().optional().default(''),
   WEB_DIST_DIR: z.string().optional().default(''),
   UPLOADS_DIR: z.string().optional().default(''),
+  R2_ACCOUNT_ID: z.string().trim().optional().default(''),
+  R2_ACCESS_KEY_ID: z.string().trim().optional().default(''),
+  R2_SECRET_ACCESS_KEY: z.string().trim().optional().default(''),
+  R2_BUCKET_NAME: z.string().trim().optional().default(''),
+  R2_PUBLIC_URL: z
+    .string()
+    .trim()
+    .optional()
+    .default('')
+    .transform((v) => v.replace(/\/+$/, '')),
 });
 
 export const env = envSchema.parse(process.env);

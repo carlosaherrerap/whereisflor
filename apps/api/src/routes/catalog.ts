@@ -10,9 +10,9 @@ import Decimal from 'decimal.js';
 import { prisma } from '../lib/prisma';
 import { authenticateRequest, requireRole } from '../plugins/auth';
 import {
-  deleteUploadedFileByUrl,
+  deleteUploadedProductImage,
   getExtensionForImageMime,
-  saveProductImageBuffer,
+  saveProductImage,
 } from '../lib/uploads';
 
 const PRODUCT_INCLUDE = {
@@ -407,7 +407,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
         const buf = await part.toBuffer();
         if (buf.length === 0) continue;
 
-        const url = saveProductImageBuffer(productId, buf, ext);
+        const url = await saveProductImage(productId, buf, ext, part.mimetype);
         const esPrincipal = !hasPrimary;
         if (esPrincipal) hasPrimary = true;
         savedUrls.push({ url, orden: nextOrder++, esPrincipal });
@@ -534,7 +534,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
         });
       });
 
-      deleteUploadedFileByUrl(target.url);
+      await deleteUploadedProductImage(target.url);
 
       const refreshed = await prisma.product.findUnique({
         where: { id: productId },

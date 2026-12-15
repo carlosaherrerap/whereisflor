@@ -16,6 +16,7 @@ import {
   type AuthSession,
   type CategoryItem,
   type ProductItem,
+  type ScannerConfig,
   type UnitItem,
 } from '../types';
 import {
@@ -25,6 +26,8 @@ import {
   toggleProductStatusApi,
 } from '../lib/api';
 import { formatPen, formatQty } from '../lib/uuid';
+import { normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 import { ProductFormModal } from '../components/ProductFormModal';
 import { ProductInfoModal } from '../components/ProductInfoModal';
 
@@ -33,6 +36,7 @@ interface CatalogScreenProps {
   categories: CategoryItem[];
   units: UnitItem[];
   fallbackProducts: ProductItem[];
+  scannerConfig: ScannerConfig;
   onCatalogMutated: () => void;
   onSessionExpired: () => void;
 }
@@ -42,6 +46,7 @@ export function CatalogScreen({
   categories,
   units,
   fallbackProducts,
+  scannerConfig,
   onCatalogMutated,
   onSessionExpired,
 }: CatalogScreenProps) {
@@ -56,6 +61,7 @@ export function CatalogScreen({
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [initialBarcode, setInitialBarcode] = useState<string | null>(null);
   const [infoProduct, setInfoProduct] = useState<ProductItem | null>(null);
 
   const loadProducts = useCallback(async () => {
@@ -75,6 +81,14 @@ export function CatalogScreen({
       setLoading(false);
     }
   }, [session, search, onlyLowStock, canSeeCost, onSessionExpired]);
+
+  const { handleTextChange: handleCatalogScanChange, resetBurst: resetCatalogScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        setSearch(code);
+      },
+    });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -118,6 +132,7 @@ export function CatalogScreen({
           <Pressable
             onPress={() => {
               setEditingProduct(null);
+              setInitialBarcode(null);
               setFormOpen(true);
             }}
             style={styles.newBtn}
@@ -147,16 +162,32 @@ export function CatalogScreen({
       {/* Buscador y filtro */}
       <View style={styles.filterBar}>
         <View style={styles.searchWrap}>
-          <MaterialCommunityIcons name="magnify" size={18} color={DF_COLORS.accent} />
+          <MaterialCommunityIcons name="barcode-scan" size={18} color={DF_COLORS.accent} />
           <TextInput
             value={search}
-            onChangeText={setSearch}
-            placeholder="Filtrar por nombre, codigo interno o variante..."
+            onChangeText={(txt) => {
+              const clean = normalizeBarcodeInput(txt);
+              setSearch(clean);
+              handleCatalogScanChange(clean);
+            }}
+            onSubmitEditing={() => {
+              resetCatalogScanBurst();
+              setSearch((prev) => normalizeBarcodeInput(prev));
+              void loadProducts();
+            }}
+            blurOnSubmit={false}
+            returnKeyType="search"
+            placeholder="Escanea codigo de barras o filtra por nombre / codigo..."
             placeholderTextColor={DF_COLORS.inkMuted}
             style={styles.searchInput}
           />
           {search ? (
-            <Pressable onPress={() => setSearch('')}>
+            <Pressable
+              onPress={() => {
+                resetCatalogScanBurst();
+                setSearch('');
+              }}
+            >
               <MaterialCommunityIcons name="close" size={16} color={DF_COLORS.inkMuted} />
             </Pressable>
           ) : null}
@@ -197,6 +228,21 @@ export function CatalogScreen({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>No se encontraron productos.</Text>
+              {canEdit && search.trim().length >= 3 ? (
+                <Pressable
+                  onPress={() => {
+                    setEditingProduct(null);
+                    setInitialBarcode(normalizeBarcodeInput(search));
+                    setFormOpen(true);
+                  }}
+                  style={styles.createFromScanBtn}
+                >
+                  <MaterialCommunityIcons name="plus" size={15} color={DF_COLORS.white} />
+                  <Text style={styles.createFromScanText}>
+                    Crear producto con codigo "{normalizeBarcodeInput(search)}"
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           }
           renderItem={({ item: p }) => {
@@ -301,6 +347,7 @@ export function CatalogScreen({
                     <Pressable
                       onPress={() => {
                         setEditingProduct(p);
+                        setInitialBarcode(null);
                         setFormOpen(true);
                       }}
                       style={styles.iconAction}
@@ -335,8 +382,14 @@ export function CatalogScreen({
         categories={categories}
         units={units}
         canEditCost={canSeeCost}
-        onClose={() => setFormOpen(false)}
+        initialBarcode={initialBarcode}
+        scannerConfig={scannerConfig}
+        onClose={() => {
+          setFormOpen(false);
+          setInitialBarcode(null);
+        }}
         onSaved={() => {
+          setInitialBarcode(null);
           void loadProducts();
           onCatalogMutated();
         }}
@@ -586,10 +639,25 @@ const styles = StyleSheet.create({
   emptyBox: {
     padding: 32,
     alignItems: 'center',
+    gap: 10,
   },
   emptyText: {
     fontSize: 13,
     fontFamily: DF_FONTS.bold,
     color: DF_COLORS.inkMuted,
+  },
+  createFromScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: DF_COLORS.accent,
+    borderRadius: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  createFromScanText: {
+    fontSize: 12,
+    fontFamily: DF_FONTS.extraBold,
+    color: DF_COLORS.white,
   },
 });

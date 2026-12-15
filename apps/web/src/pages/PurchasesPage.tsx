@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import {
+  Barcode,
   Truck,
   Plus,
   Trash2,
@@ -18,6 +19,12 @@ import {
 } from '@donde-flor/shared';
 import { apiRequest, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+import {
+  findProductByScan,
+  normalizeBarcodeInput,
+  useBarcodeAutoScan,
+  useScannerConfig,
+} from '../lib/scanner-config';
 import type { ProductDto, PromotionDto, PurchaseDto, SupplierDto } from '../types';
 
 interface DraftPurchaseLine {
@@ -35,6 +42,7 @@ interface DraftPurchaseLine {
 export function PurchasesPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [scannerConfig] = useScannerConfig();
   const isAdmin = canApprovePurchases(user?.role ?? '');
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDIENTE' | 'APROBADA' | 'RECHAZADA'>(
@@ -47,6 +55,8 @@ export function PurchasesPage() {
 
   // Selector de item a agregar
   const [itemKind, setItemKind] = useState<'product' | 'promotion'>('product');
+  const [productSearch, setProductSearch] = useState('');
+  const [scanMatchNotice, setScanMatchNotice] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [selectedPromoId, setSelectedPromoId] = useState<string>('');
   const [lineQty, setLineQty] = useState('1');
@@ -112,6 +122,30 @@ export function PurchasesPage() {
       setLineCost(String(suggested));
     }
   };
+
+  const filteredProducts = useMemo(() => {
+    const term = productSearch.trim().toLowerCase();
+    if (!term) return products;
+    return products.filter(
+      (p) =>
+        p.nombre.toLowerCase().includes(term) ||
+        p.codigoInterno.toLowerCase().includes(term) ||
+        (p.codigoBarras?.toLowerCase().includes(term) ?? false) ||
+        p.detalleComercial.toLowerCase().includes(term),
+    );
+  }, [products, productSearch]);
+
+  const { handleTextChange: handlePurchaseScanChange, resetBurst: resetPurchaseScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        const match = findProductByScan(products, code, { includeInactive: true });
+        if (match) {
+          handleSelectProduct(String(match.id));
+          setScanMatchNotice(`Producto seleccionado: ${match.nombre} (${match.codigoInterno})`);
+        }
+      },
+    });
 
   const handleSelectPromo = (val: string) => {
     setSelectedPromoId(val);
@@ -409,20 +443,61 @@ export function PurchasesPage() {
             </div>
 
             {itemKind === 'product' ? (
-              <select
-                value={selectedProductId}
-                onChange={(e) => handleSelectProduct(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2 text-sm font-semibold text-[#362D29] outline-none"
-                style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD4C2' }}
-              >
-                <option value="">Selecciona producto...</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.codigoInterno} · {p.nombre} ({p.detalleComercial}) — Stock: {p.stockActual}{' '}
-                    {p.unidadStockSimbolo}
+              <div className="space-y-1.5">
+                <div
+                  className="flex items-center gap-2 rounded-xl border px-3 py-1.5"
+                  style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD4C2' }}
+                >
+                  <Barcode className="h-4 w-4 shrink-0 text-[#FF714E]" />
+                  <input
+                    type="text"
+                    value={productSearch}
+                    onChange={(e) => {
+                      const clean = normalizeBarcodeInput(e.target.value);
+                      setProductSearch(clean);
+                      setScanMatchNotice(null);
+                      handlePurchaseScanChange(clean);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        resetPurchaseScanBurst();
+                        const clean = normalizeBarcodeInput(productSearch);
+                        const match = findProductByScan(products, clean, { includeInactive: true });
+                        if (match) {
+                          handleSelectProduct(String(match.id));
+                          setScanMatchNotice(
+                            `Producto seleccionado: ${match.nombre} (${match.codigoInterno})`,
+                          );
+                        }
+                      }
+                    }}
+                    placeholder="Escanea codigo de barras o filtra producto..."
+                    className="w-full bg-transparent text-xs font-semibold text-[#362D29] placeholder:text-[#8E8479] focus:outline-none"
+                  />
+                </div>
+                {scanMatchNotice ? (
+                  <p className="text-[11px] font-bold" style={{ color: 'var(--df-sage)' }}>
+                    {scanMatchNotice}
+                  </p>
+                ) : null}
+                <select
+                  value={selectedProductId}
+                  onChange={(e) => handleSelectProduct(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2 text-sm font-semibold text-[#362D29] outline-none"
+                  style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD4C2' }}
+                >
+                  <option value="">
+                    Selecciona producto ({filteredProducts.length})...
                   </option>
-                ))}
-              </select>
+                  {filteredProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.codigoInterno} · {p.nombre} ({p.detalleComercial}) — Stock: {p.stockActual}{' '}
+                      {p.unidadStockSimbolo}
+                    </option>
+                  ))}
+                </select>
+              </div>
             ) : (
               <select
                 value={selectedPromoId}

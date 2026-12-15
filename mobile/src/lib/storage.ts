@@ -5,6 +5,7 @@ import type {
   ProductItem,
   PromotionItem,
   QueuedSaleRecord,
+  ScannerConfig,
   StoreConfigItem,
   UnitItem,
 } from '../types';
@@ -15,6 +16,13 @@ const KEYS = {
   CATALOG_CACHE: 'df_mobile_catalog_cache',
   OFFLINE_QUEUE: 'df_mobile_offline_queue',
   NEXT_SEQ: 'df_mobile_next_seq',
+  SCANNER_CONFIG: 'df_mobile_scanner_config',
+};
+
+export const DEFAULT_SCANNER_CONFIG: ScannerConfig = {
+  triggerMode: 'enter',
+  continuousFocus: true,
+  hideSoftKeyboard: true,
 };
 
 export interface CachedCatalog {
@@ -99,4 +107,23 @@ export async function allocateNextLocalSeq(): Promise<number> {
   const next = Number.isFinite(current) && current >= 0 ? current + 1 : 1;
   await AsyncStorage.setItem(KEYS.NEXT_SEQ, String(next));
   return next;
+}
+
+export async function loadScannerConfig(): Promise<ScannerConfig> {
+  const raw = await AsyncStorage.getItem(KEYS.SCANNER_CONFIG);
+  if (!raw) return DEFAULT_SCANNER_CONFIG;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ScannerConfig>;
+    return {
+      triggerMode: parsed.triggerMode === 'auto' ? 'auto' : 'enter',
+      continuousFocus: parsed.continuousFocus ?? DEFAULT_SCANNER_CONFIG.continuousFocus,
+      hideSoftKeyboard: parsed.hideSoftKeyboard ?? DEFAULT_SCANNER_CONFIG.hideSoftKeyboard,
+    };
+  } catch {
+    return DEFAULT_SCANNER_CONFIG;
+  }
+}
+
+export async function saveScannerConfig(config: ScannerConfig): Promise<void> {
+  await AsyncStorage.setItem(KEYS.SCANNER_CONFIG, JSON.stringify(config));
 }

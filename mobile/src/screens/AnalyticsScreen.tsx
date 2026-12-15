@@ -11,6 +11,7 @@ import {
   type AuthSession,
   type LossReason,
   type ProductItem,
+  type ScannerConfig,
   type StockLossRecord,
 } from '../types';
 import {
@@ -20,10 +21,13 @@ import {
   MobileApiError,
 } from '../lib/api';
 import { formatPen, formatQty } from '../lib/uuid';
+import { findProductByScan, normalizeBarcodeInput } from '../lib/barcode';
+import { useBarcodeAutoScan } from '../hooks/useBarcodeAutoScan';
 
 interface AnalyticsScreenProps {
   session: AuthSession;
   products: ProductItem[];
+  scannerConfig: ScannerConfig;
   onInventoryMutated: () => void;
   onSessionExpired: () => void;
 }
@@ -31,6 +35,7 @@ interface AnalyticsScreenProps {
 export function AnalyticsScreen({
   session,
   products,
+  scannerConfig,
   onInventoryMutated,
   onSessionExpired,
 }: AnalyticsScreenProps) {
@@ -68,6 +73,18 @@ export function AnalyticsScreen({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const { handleTextChange: handleLossScanChange, resetBurst: resetLossScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        const match = findProductByScan(products, code, { includeInactive: true });
+        if (match) {
+          setLossProductId(match.id);
+          setProductSearch(match.nombre);
+        }
+      },
+    });
 
   const selectedLossProduct = useMemo(
     () => products.find((p) => p.id === lossProductId) ?? null,
@@ -355,18 +372,38 @@ export function AnalyticsScreen({
 
           {/* Buscador con lupa de producto afectado */}
           <View>
-            <Text style={styles.label}>BUSCAR PRODUCTO AFECTADO</Text>
+            <Text style={styles.label}>BUSCAR PRODUCTO AFECTADO (ESCANEAR O ESCRIBIR)</Text>
             <View style={styles.searchWrap}>
-              <MaterialCommunityIcons name="magnify" size={18} color={DF_COLORS.accent} />
+              <MaterialCommunityIcons name="barcode-scan" size={18} color={DF_COLORS.accent} />
               <TextInput
                 value={productSearch}
-                onChangeText={setProductSearch}
-                placeholder="Buscar por nombre, codigo interno o barras..."
+                onChangeText={(txt) => {
+                  const clean = normalizeBarcodeInput(txt);
+                  setProductSearch(clean);
+                  handleLossScanChange(clean);
+                }}
+                onSubmitEditing={() => {
+                  resetLossScanBurst();
+                  const clean = normalizeBarcodeInput(productSearch);
+                  const match = findProductByScan(products, clean, { includeInactive: true });
+                  if (match) {
+                    setLossProductId(match.id);
+                    setProductSearch(match.nombre);
+                  }
+                }}
+                blurOnSubmit={false}
+                returnKeyType="search"
+                placeholder="Escanea codigo de barras o busca nombre / p00001..."
                 placeholderTextColor={DF_COLORS.inkMuted}
                 style={styles.searchInput}
               />
               {productSearch ? (
-                <Pressable onPress={() => setProductSearch('')}>
+                <Pressable
+                  onPress={() => {
+                    resetLossScanBurst();
+                    setProductSearch('');
+                  }}
+                >
                   <MaterialCommunityIcons name="close" size={16} color={DF_COLORS.inkMuted} />
                 </Pressable>
               ) : null}
@@ -485,7 +522,8 @@ export function AnalyticsScreen({
               <MaterialCommunityIcons name="magnify" size={16} color={DF_COLORS.accent} />
               <TextInput
                 value={historySearch}
-                onChangeText={setHistorySearch}
+                onChangeText={(txt) => setHistorySearch(normalizeBarcodeInput(txt))}
+                returnKeyType="search"
                 placeholder="Buscar producto, motivo o usuario..."
                 placeholderTextColor={DF_COLORS.inkMuted}
                 style={styles.historySearchInput}

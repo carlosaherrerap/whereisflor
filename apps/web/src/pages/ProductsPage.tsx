@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Pencil, Search, AlertTriangle, Power, Info, Image as ImageIcon } from 'lucide-react';
+import { Plus, Pencil, Search, AlertTriangle, Power, Info, Image as ImageIcon, Barcode } from 'lucide-react';
 import {
   canManageCatalog,
   canViewCostAndMargin,
@@ -9,6 +9,7 @@ import {
 } from '@donde-flor/shared';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
+import { normalizeBarcodeInput, useBarcodeAutoScan, useScannerConfig } from '../lib/scanner-config';
 import type { CategoryDto, ProductDto, UnitDto } from '../types';
 import { ParallaxHeader } from '../components/ParallaxHeader';
 import { MatteFloatingInput } from '../components/MatteFloatingInput';
@@ -18,12 +19,22 @@ import { ProductInfoModal } from '../components/ProductInfoModal';
 export function ProductsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [scannerConfig] = useScannerConfig();
 
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductDto | null>(null);
+  const [initialBarcode, setInitialBarcode] = useState<string | null>(null);
   const [infoProduct, setInfoProduct] = useState<ProductDto | null>(null);
+
+  const { handleTextChange: handleCatalogScanChange, resetBurst: resetCatalogScanBurst } =
+    useBarcodeAutoScan({
+      mode: scannerConfig.triggerMode,
+      onAutoScan: (code) => {
+        setSearch(code);
+      },
+    });
 
   const canEdit = user ? canManageCatalog(user.role) : false;
   const canSeeCost = user ? canViewCostAndMargin(user.role) : false;
@@ -78,6 +89,7 @@ export function ProductsPage() {
               type="button"
               onClick={() => {
                 setEditingProduct(null);
+                setInitialBarcode(null);
                 setFormOpen(true);
               }}
               className="font-display flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-extrabold text-white cursor-pointer"
@@ -113,12 +125,23 @@ export function ProductsPage() {
         className="flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
         style={{ backgroundColor: 'var(--df-surface)' }}
       >
-        <div className="w-full sm:max-w-sm">
+        <div className="w-full sm:max-w-md">
           <MatteFloatingInput
-            label="Filtrar por nombre, codigo interno o variante"
+            label="Escanea codigo de barras o filtra por nombre / codigo"
             value={search}
-            onChange={setSearch}
-            rightSlot={<Search className="h-4 w-4 text-[#6B625B]" />}
+            onChange={(val) => {
+              const clean = normalizeBarcodeInput(val);
+              setSearch(clean);
+              handleCatalogScanChange(clean);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                resetCatalogScanBurst();
+                setSearch((prev) => normalizeBarcodeInput(prev));
+              }
+            }}
+            rightSlot={<Barcode className="h-4 w-4 text-[#FF714E]" />}
           />
         </div>
         <label className="flex items-center gap-2 text-sm font-semibold text-[#362D29] cursor-pointer">
@@ -272,6 +295,30 @@ export function ProductsPage() {
                 </tr>
               );
             })}
+            {products.length === 0 && !productsQuery.isLoading ? (
+              <tr>
+                <td colSpan={canSeeCost ? 9 : 8} className="py-8 text-center">
+                  <p className="text-sm font-semibold text-[#6B625B]">
+                    No se encontraron productos para esta busqueda.
+                  </p>
+                  {canEdit && search.trim().length >= 3 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProduct(null);
+                        setInitialBarcode(normalizeBarcodeInput(search));
+                        setFormOpen(true);
+                      }}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--df-accent)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Crear producto con codigo "{normalizeBarcodeInput(search)}"
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>
@@ -282,8 +329,13 @@ export function ProductsPage() {
         categories={bootstrapQuery.data?.categories ?? []}
         units={bootstrapQuery.data?.units ?? []}
         canEditCost={canSeeCost}
-        onClose={() => setFormOpen(false)}
+        initialBarcode={initialBarcode}
+        onClose={() => {
+          setFormOpen(false);
+          setInitialBarcode(null);
+        }}
         onSaved={() => {
+          setInitialBarcode(null);
           void queryClient.invalidateQueries({ queryKey: ['catalog-products'] });
           void queryClient.invalidateQueries({ queryKey: ['products'] });
         }}
